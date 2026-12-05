@@ -6,6 +6,11 @@ were committed.
 ## 2026-12-05
 
 ### Added
+- Windows on ARM64 builds (for example Snapdragon X laptops): `build.cmd Release arm64` makes a
+  native ARM64 `bomberman.exe` in `build\clang-Release-arm64`, on an ARM64 PC or cross-compiled on
+  an x64 PC. It needs Visual Studio's "MSVC ARM64 build tools" component
+  (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`). Not yet tested on ARM64 hardware. The x64
+  build is unchanged, and RecompLauncher / `BombermanUltraLive.bat` still build x64.
 - RecompLauncher support (`recomplauncher.json`): install the port from RecompLauncher, pick your
   `NPUB30051` folder (and optionally your Xbox 360 folder), and it decrypts `EBOOT.BIN` with
   RPCS3, installs any missing build tools, builds the game on your PC and starts it. You no longer
@@ -51,6 +56,9 @@ were committed.
     trap, and keep playing while their mines wait to be stepped on.
 
 ### Fixed
+- The renderer now turns on Vulkan's BC texture support (`textureCompressionBC`), which the game's
+  compressed textures need. It always worked on desktop drivers; a GPU without it now gets a clear
+  message at start instead of undefined behaviour.
 - No console window opens next to the game any more. RecompLauncher now starts `bomberman.exe`
   itself. Run from a terminal, the game still prints there.
 - Closing the game no longer counts as a crash: it used to end with an error code (RecompLauncher

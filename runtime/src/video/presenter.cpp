@@ -143,6 +143,17 @@ void create_device() {
 	VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
 	features.pNext = &f13;
 	features.features.independentBlend = VK_TRUE;
+	// The game's DXT1/3/5 textures are uploaded as BC1/2/3 images (rsx/texture.cpp), which
+	// Vulkan only allows with this feature enabled.
+	VkPhysicalDeviceFeatures supported{};
+	vkGetPhysicalDeviceFeatures(vk.gpu, &supported);
+	if (!supported.textureCompressionBC) {
+		VkPhysicalDeviceProperties p;
+		vkGetPhysicalDeviceProperties(vk.gpu, &p);
+		fatal("Your GPU (%s) does not support BC compressed textures (Vulkan textureCompressionBC), which the "
+		      "game's textures need.\n\nUpdating the graphics driver may help.", p.deviceName);
+	}
+	features.features.textureCompressionBC = VK_TRUE;
 	VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
 	dci.pNext = &features;
 	dci.queueCreateInfoCount = 1;

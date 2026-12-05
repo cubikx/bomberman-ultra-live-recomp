@@ -45,6 +45,23 @@ int walk(HANDLE h, u64* out) {
 	c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
 	if (!GetThreadContext(h, &c)) return 0;
 	int n = 0;
+#if defined(_M_ARM64) || defined(__aarch64__)
+	while (n < MAX_FRAMES && c.Pc) {
+		out[n++] = c.Pc;
+		DWORD64 base = 0;
+		PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Pc, &base, nullptr);
+		if (!fn) {
+			// leaf function without unwind data: the return address is still in the link register,
+			// which only holds for the frame the thread was stopped in
+			if (n > 1 || c.Lr == c.Pc) break;
+			c.Pc = c.Lr;
+		} else {
+			void* handler_data = nullptr;
+			DWORD64 frame = 0;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Pc, fn, &c, &handler_data, &frame, nullptr);
+		}
+	}
+#else
 	while (n < MAX_FRAMES && c.Rip) {
 		out[n++] = c.Rip;
 		DWORD64 base = 0;
@@ -59,6 +76,7 @@ int walk(HANDLE h, u64* out) {
 			RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &handler_data, &frame, nullptr);
 		}
 	}
+#endif
 	return n;
 }
 

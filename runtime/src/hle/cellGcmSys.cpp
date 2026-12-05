@@ -25,7 +25,7 @@ void gcm_callback(PPUContext& ctx) {
 	const auto& cfg = rsx::config();
 	u32 current = ld32(context + 8);
 
-	st32(cfg.ctrl_addr, to_io(current));   // put: let the GPU run up to here
+	st32_release(cfg.ctrl_addr, to_io(current));   // put: let the GPU run up to here (after the commands)
 
 	u32 seg = (current - g_cmd_begin) / SEGMENT_SIZE;
 	seg = (seg + 1) % g_cmd_segments;
@@ -40,7 +40,7 @@ void gcm_callback(PPUContext& ctx) {
 
 	// wait for the GPU to leave the segment we are about to overwrite
 	for (;;) {
-		u32 get = ld32(cfg.ctrl_addr + 4);
+		u32 get = ld32_acquire(cfg.ctrl_addr + 4);
 		u32 get_ea = cfg.io_address + get;
 		if (get_ea < next_begin || get_ea > next_end) break;
 		std::this_thread::yield();

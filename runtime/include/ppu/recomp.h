@@ -10,7 +10,11 @@
 #include <cstring>
 #include <limits>
 
+#if defined(_M_ARM64) || defined(__aarch64__)
+#include "host_sse.h"   // SSE intrinsics as NEON (sse2neon) on ARM64
+#else
 #include <immintrin.h>
+#endif
 
 using u8 = std::uint8_t;
 using u16 = std::uint16_t;
@@ -119,6 +123,19 @@ PPU_INLINE u64 ld64(u32 ea) { u64 v; std::memcpy(&v, g_base + ea, 8); return std
 PPU_INLINE void st8(u32 ea, u8 v) { g_base[ea] = v; }
 PPU_INLINE void st16(u32 ea, u16 v) { v = std::byteswap(v); std::memcpy(g_base + ea, &v, 2); }
 PPU_INLINE void st32(u32 ea, u32 v) { v = std::byteswap(v); std::memcpy(g_base + ea, &v, 4); }
+// For runtime threads handing guest memory to each other (RSX FIFO put/get, labels): an acquire
+// load sees everything written before the matching release store. On x64 (TSO) both are the
+// same plain mov as ld32/st32; ARM64 is weakly ordered and needs them (ldar / stlr).
+// (clang builtins rather than std::atomic_ref, which MSVC's STL leaves as out-of-line calls.)
+PPU_INLINE u32 ld32_acquire(u32 ea) {
+	return std::byteswap(__atomic_load_n(reinterpret_cast<u32*>(g_base + ea), __ATOMIC_ACQUIRE));
+}
+PPU_INLINE void st32_release(u32 ea, u32 v) {
+	__atomic_store_n(reinterpret_cast<u32*>(g_base + ea), std::byteswap(v), __ATOMIC_RELEASE);
+}
+PPU_INLINE void st64_release(u32 ea, u64 v) {
+	__atomic_store_n(reinterpret_cast<u64*>(g_base + ea), std::byteswap(v), __ATOMIC_RELEASE);
+}
 PPU_INLINE void st64(u32 ea, u64 v) { v = std::byteswap(v); std::memcpy(g_base + ea, &v, 8); }
 PPU_INLINE float ldf32(u32 ea) { return std::bit_cast<float>(ld32(ea)); }
 PPU_INLINE double ldf64(u32 ea) { return std::bit_cast<double>(ld64(ea)); }

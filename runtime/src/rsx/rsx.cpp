@@ -66,10 +66,10 @@ u32 g_vp_load_word = 0, g_vp_const_word = 0;
 
 std::array<u64, 0x10000 / 4> g_method_counts{};
 
-u32 ctrl_put() { return ld32(g_cfg.ctrl_addr + 0x00); }
-u32 ctrl_get() { return ld32(g_cfg.ctrl_addr + 0x04); }
-void set_ctrl_get(u32 v) { st32(g_cfg.ctrl_addr + 0x04, v); }
-void set_ctrl_ref(u32 v) { st32(g_cfg.ctrl_addr + 0x08, v); }
+u32 ctrl_put() { return ld32_acquire(g_cfg.ctrl_addr + 0x00); }   // then the commands up to it
+u32 ctrl_get() { return ld32_acquire(g_cfg.ctrl_addr + 0x04); }
+void set_ctrl_get(u32 v) { st32_release(g_cfg.ctrl_addr + 0x04, v); }   // after reading the commands
+void set_ctrl_ref(u32 v) { st32_release(g_cfg.ctrl_addr + 0x08, v); }
 u32 label_ea(u32 offset) { return g_cfg.labels_addr + offset; }
 
 u32 dma_ea(u32 dma, u32 offset) {
@@ -153,7 +153,7 @@ void flip(PPUContext& ctx, u32 id) {
 	u64 n = ++g_flips;
 	// label 1 is libgcm's flip label: 0 means "no flip pending". The game's
 	// inline cellGcmSetWaitFlip makes the GPU wait on it before the next frame.
-	st32(label_ea(FLIP_LABEL_OFFSET), 0);
+	st32_release(label_ea(FLIP_LABEL_OFFSET), 0);
 	static const auto start = steady_clock::now();
 	static auto last_log = start;
 	static u64 last_n = 0;
@@ -189,11 +189,11 @@ void flip(PPUContext& ctx, u32 id) {
 
 void semaphore_acquire(u32 offset, u32 value) {
 	u32 ea = label_ea(offset);
-	if (ld32(ea) == value) return;
+	if (ld32_acquire(ea) == value) return;
 	gpu::flush();   // work queued so far may be what the PPU is waiting for
 	auto start = std::chrono::steady_clock::now();
 	bool reported = false;
-	while (ld32(ea) != value) {
+	while (ld32_acquire(ea) != value) {
 		std::this_thread::yield();
 		if (!reported && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
 			reported = true;
@@ -255,14 +255,14 @@ void method(PPUContext& ctx, u32 r, u32 arg) {
 	switch (r) {
 	case NV406E_SET_REFERENCE: set_ctrl_ref(arg); break;
 	case NV406E_SEMAPHORE_ACQUIRE: semaphore_acquire(reg(NV406E_SEMAPHORE_OFFSET), arg); break;
-	case NV406E_SEMAPHORE_RELEASE: gpu::flush(); st32(label_ea(reg(NV406E_SEMAPHORE_OFFSET)), arg); break;
+	case NV406E_SEMAPHORE_RELEASE: gpu::flush(); st32_release(label_ea(reg(NV406E_SEMAPHORE_OFFSET)), arg); break;
 	case NV4097_BACK_END_WRITE_SEMAPHORE_RELEASE:
 		// the back end writes the value with its red/blue bytes swapped
 		gpu::flush();
-		st32(label_ea(reg(NV4097_SET_SEMAPHORE_OFFSET)),
+		st32_release(label_ea(reg(NV4097_SET_SEMAPHORE_OFFSET)),
 		     (arg & 0xFF00FF00) | ((arg & 0xFF) << 16) | ((arg >> 16) & 0xFF));
 		break;
-	case NV4097_TEXTURE_READ_SEMAPHORE_RELEASE: gpu::flush(); st32(label_ea(reg(NV4097_SET_SEMAPHORE_OFFSET)), arg); break;
+	case NV4097_TEXTURE_READ_SEMAPHORE_RELEASE: gpu::flush(); st32_release(label_ea(reg(NV4097_SET_SEMAPHORE_OFFSET)), arg); break;
 	case m::TRANSFORM_PROGRAM_LOAD: g_vp_load_word = arg * 4; break;
 	case m::TRANSFORM_CONSTANT_LOAD: g_vp_const_word = arg * 4; break;
 	case m::CLEAR_SURFACE: gpu::clear(arg); break;

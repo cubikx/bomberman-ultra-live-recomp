@@ -3,7 +3,11 @@
 // the recompiled code calls it with constant words, so decoding folds away.
 #pragma once
 
+#if defined(_M_ARM64) || defined(__aarch64__)
+#include "host_sse.h"   // SSE intrinsics as NEON (sse2neon) on ARM64
+#else
 #include <smmintrin.h>
+#endif
 
 #include <array>
 #include <bit>

@@ -204,8 +204,14 @@ static LONG CALLBACK guest_fault_handler(EXCEPTION_POINTERS* ep) {
 				// some other write on the same page: let it through, single-step, re-protect
 				DWORD old;
 				VirtualProtect(g_base + page, 0x1000, PAGE_READWRITE, &old);
+#if defined(_M_ARM64) || defined(__aarch64__)
+				// no trap flag to single-step with on ARM64: stop watching instead
+				log_msg(LogLevel::warn, "debug: --watch-write stopped: another write hit the page (ARM64 can't single-step)");
+				g_watch_addr = 0;
+#else
 				ep->ContextRecord->EFlags |= 0x100;
 				t_stepping = true;
+#endif
 				return EXCEPTION_CONTINUE_EXECUTION;
 			}
 			log_msg(LogLevel::warn, "debug: write to watched address at guest 0x%08x", guest);
@@ -216,9 +222,25 @@ static LONG CALLBACK guest_fault_handler(EXCEPTION_POINTERS* ep) {
 		return EXCEPTION_CONTINUE_SEARCH;
 	auto module = reinterpret_cast<u8*>(GetModuleHandleW(nullptr));
 	{
-		// host call stack as module offsets, for llvm-symbolizer (image base 0x140000000)
 		std::string frames;
 		CONTEXT c = *ep->ContextRecord;
+#if defined(_M_ARM64) || defined(__aarch64__)
+		// host call stack as addresses at the exe's preferred image base, for llvm-symbolizer
+		auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(module + reinterpret_cast<const IMAGE_DOS_HEADER*>(module)->e_lfanew);
+		const u64 preferred_base = nt->OptionalHeader.ImageBase;
+		for (int i = 0; i < 12 && c.Pc; i++) {
+			char buf[32];
+			std::snprintf(buf, sizeof buf, " 0x%llx", (unsigned long long)(c.Pc - u64(module)) + preferred_base);
+			frames += buf;
+			DWORD64 image_base;
+			auto* fn = RtlLookupFunctionEntry(c.Pc, &image_base, nullptr);
+			if (!fn) break;
+			void* handler_data;
+			DWORD64 establisher;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, c.Pc, fn, &c, &handler_data, &establisher, nullptr);
+		}
+#else
+		// host call stack as module offsets, for llvm-symbolizer (image base 0x140000000)
 		for (int i = 0; i < 12 && c.Rip; i++) {
 			char buf[32];
 			std::snprintf(buf, sizeof buf, " 0x%llx", (unsigned long long)(c.Rip - u64(module)) + 0x140000000ull);
@@ -230,6 +252,7 @@ static LONG CALLBACK guest_fault_handler(EXCEPTION_POINTERS* ep) {
 			DWORD64 establisher;
 			RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, c.Rip, fn, &c, &handler_data, &establisher, nullptr);
 		}
+#endif
 		log_msg(LogLevel::error, "host stack:%s", frames.c_str());
 	}
 	if (rec->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {

@@ -58,6 +58,21 @@ set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
 set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(SDL3 VulkanHeaders volk glslang imgui stb)
 
+# Windows on ARM64 (build.cmd Release arm64): the SSE intrinsics in our code and in the
+# recompiler's output come from sse2neon (MIT), which maps them to NEON. x64 doesn't fetch it.
+if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM64|aarch64)$")
+	set(TARGET_ARM64 ON)
+	FetchContent_Declare(sse2neon
+		URL https://github.com/DLTcollab/sse2neon/archive/refs/tags/v1.9.1.tar.gz
+		URL_HASH SHA256=6b70e7cb8c5ce4641002b85deaafe97efdf9ade9b49884edeaf678b35f0e132f
+		DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+	FetchContent_MakeAvailable(sse2neon)
+	include_directories(${sse2neon_SOURCE_DIR})   # for our targets below, not the libraries above
+	message(STATUS "Target: ARM64 (SSE intrinsics through sse2neon)")
+else()
+	set(TARGET_ARM64 OFF)
+endif()
+
 add_library(volk STATIC ${volk_SOURCE_DIR}/volk.c)
 target_include_directories(volk PUBLIC ${volk_SOURCE_DIR} ${vulkanheaders_SOURCE_DIR}/include)
 target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
@@ -79,13 +94,25 @@ file(WRITE ${CMAKE_BINARY_DIR}/overlay_font.cpp
 	"extern const unsigned int g_overlay_font_size = sizeof(g_overlay_font);\n")
 
 # --- our code ---
+# x64 uses SSE4.1 (pshufb, pblendvb). ARM64 gets -ffp-contract=off instead: clang would otherwise
+# fuse a*b+c into one fmadd there (x64 can't without -mfma), giving results that differ from x64
+# and from the PS3. Explicit std::fma (the guest's fmadd etc.) stays fused on both.
+if(TARGET_ARM64)
+	if(MSVC)
+		set(ARCH_FLAGS /clang:-ffp-contract=off)   # clang-cl only takes it this way
+	else()
+		set(ARCH_FLAGS -ffp-contract=off)
+	endif()
+else()
+	set(ARCH_FLAGS -msse4.1)
+endif()
 if(MSVC)
-	set(OUR_FLAGS /EHsc /W3 -msse4.1 -Wno-unused-label -Wno-unused-variable /Z7)
+	set(OUR_FLAGS /EHsc /W3 ${ARCH_FLAGS} -Wno-unused-label -Wno-unused-variable /Z7)
 	add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 	# keep a PDB in release builds so crash addresses can be symbolized
 	add_link_options(/DEBUG /OPT:REF /OPT:ICF)
 else()
-	set(OUR_FLAGS -msse4.1 -Wno-unused-label -g)
+	set(OUR_FLAGS ${ARCH_FLAGS} -Wno-unused-label -g)
 endif()
 
 file(GLOB RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/*/*.cpp)

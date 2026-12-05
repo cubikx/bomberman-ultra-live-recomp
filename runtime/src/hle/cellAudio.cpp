@@ -69,7 +69,8 @@ void mix_thread() {
 					out[s * 2] += l * port.level;
 					out[s * 2 + 1] += r * port.level;
 				}
-				st64(g_read_index_addr + p * 8, (idx + 1) % port.blocks);
+				// release: the block's samples are read before the game may refill it
+				st64_release(g_read_index_addr + p * 8, (idx + 1) % port.blocks);
 			}
 		}
 		if (log_levels) {
