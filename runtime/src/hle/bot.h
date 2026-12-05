@@ -15,4 +15,7 @@ bool pad(u32 port, input::PadState& out);
 // round summary and ends the program at the nth one, so test runs stop when the match is over.
 void results_screen();
 
+// Whether a bot drives this pad port (its keystrokes are kept from the menus).
+bool drives(u32 port);
+
 } // namespace bot

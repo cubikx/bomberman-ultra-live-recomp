@@ -33,6 +33,7 @@ struct Settings {
 	KeyboardMode keyboard = KeyboardMode::Auto;
 	std::string exit_combo = "l2+r2+select+start";   // buttons held together to ask to quit; "off" disables
 	uint32_t exit_hold_ms = 1000;
+	bool log_file = false;   // write the output to a log file (--log, default logs/bomberman.log)
 };
 
 // Load (creating the file with defaults if needed). Call once at startup.

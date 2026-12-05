@@ -46,6 +46,9 @@ CALL_HOOKS = {
     0xE60D0: "hook_match_screen_class",   # CResultsScreenLive
     0xE611C: "hook_match_screen_class",   # CResultsScreenLocal
     0xE62E8: "hook_match_screen_class",   # CVictoryScreen
+    # The menus' XInputGetKeystroke (sub_000FB558) in sub_000CD580: keystrokes from the
+    # bots' pad ports are skipped (runtime/src/hle/bot.cpp), so bots can't answer menus.
+    0xCD5B4: "hook_menu_keystroke",
     # The "not connected to PSN" popup on entering Player Select (sub_000EB670, Ok
     # only, result unused); skipped (runtime/src/hle/psn_notice.cpp).
     0x129484: "hook_psn_notice",

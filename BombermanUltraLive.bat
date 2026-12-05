@@ -7,7 +7,8 @@ rem       Copies the game files you need into the data folder, recompiles the ga
 rem       game there (5 to 15 minutes the first time). Run again after an update: it only does what
 rem       changed, and prints "progress 1 Already built" when nothing did. Details: tools\launcher\setup.ps1.
 rem   BombermanUltraLive.bat [--play] [game options]
-rem       Starts the built game. Its output goes to logs\bomberman.log in the data folder.
+rem       Starts the built game. With log_file = on in settings.ini, its messages go to
+rem       logs\bomberman.log in the data folder.
 rem
 rem The data folder is RECOMPLAUNCHER_DATA when RecompLauncher starts this, else recompdata\ here.
 setlocal EnableExtensions
@@ -41,15 +42,6 @@ if not exist "%DATA%\game\USRDIR\EBOOT.elf" (
 	exit /b 120
 )
 
-rem keep the last five logs: bomberman.log is the newest
-if not exist "%DATA%\logs" mkdir "%DATA%\logs"
-pushd "%DATA%\logs"
-if exist bomberman.4.log move /y bomberman.4.log bomberman.5.log >nul
-if exist bomberman.3.log move /y bomberman.3.log bomberman.4.log >nul
-if exist bomberman.2.log move /y bomberman.2.log bomberman.3.log >nul
-if exist bomberman.1.log move /y bomberman.1.log bomberman.2.log >nul
-if exist bomberman.log move /y bomberman.log bomberman.1.log >nul
-popd
-
-"%EXE%" --game "%DATA%\game" --user "%DATA%\user" --live "%DATA%\live" %EXTRA% 2> "%DATA%\logs\bomberman.log"
+rem with log_file = on the game writes bomberman.log there, keeping the last five as .1 to .5
+"%EXE%" --game "%DATA%\game" --user "%DATA%\user" --live "%DATA%\live" --log "%DATA%\logs\bomberman.log" %EXTRA%
 exit /b %ERRORLEVEL%

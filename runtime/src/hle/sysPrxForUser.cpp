@@ -118,8 +118,11 @@ HLE_FUNC(sysPrxForUser, sys_ppu_thread_get_id) {
 
 HLE_FUNC(sysPrxForUser, sys_process_exit) {
 	LOG_INFO("sys_process_exit(%d)", s32(arg(ctx, 0)));
-	std::fflush(stdout);
-	std::exit(int(arg(ctx, 0)));
+	// Ends at once, like main() does: std::exit would run static destructors while the window,
+	// audio and SPU threads are still going, and one of them aborting made Windows report the
+	// game as crashed (0xC0000409) every time it was closed.
+	std::fflush(nullptr);
+	std::_Exit(int(arg(ctx, 0)));
 }
 
 HLE_FUNC(sysPrxForUser, _sys_process_atexitspawn) { ret(ctx, CELL_OK); }

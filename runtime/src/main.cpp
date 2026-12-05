@@ -17,6 +17,15 @@
 #include "rsx/rsx.h"
 #include "video/presenter.h"
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 void log_set_level(LogLevel lvl);
 void sysutil_post_event(u64 status, u64 param);
 
@@ -24,10 +33,49 @@ namespace fs = std::filesystem;
 
 static void usage() {
 	std::fprintf(stderr,
-	             "usage: bomberman [--game <dir>] [--user <dir>] [--live <dir>] [--trace]\n"
+	             "usage: bomberman [--game <dir>] [--user <dir>] [--live <dir>] [--log <file>] [--trace]\n"
 	             "  --game   game folder containing USRDIR/EBOOT.elf (default: game beside the executable)\n"
 	             "  --user   folder for settings, saves and trophies (default: user beside the executable)\n"
-	             "  --live   Bomberman LIVE files for presentation = live (default: live beside the executable)\n");
+	             "  --live   Bomberman LIVE files for presentation = live (default: live beside the executable)\n"
+	             "  --log    where the log goes when settings.ini has log_file = on (default: logs/bomberman.log\n"
+	             "           next to the user folder); the last five are kept as <file>.1 to .5\n");
+}
+
+// The game is a windowed program on Windows, so starting it opens no console. Run from a terminal,
+// it writes to that terminal; with its output redirected (2> file), to the file.
+static void attach_console() {
+#ifdef _WIN32
+	auto missing = [](DWORD which) {
+		HANDLE h = GetStdHandle(which);
+		return h == nullptr || h == INVALID_HANDLE_VALUE;
+	};
+	bool out = missing(STD_OUTPUT_HANDLE), err = missing(STD_ERROR_HANDLE);
+	if ((out || err) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+		FILE* f;
+		if (out) freopen_s(&f, "CONOUT$", "w", stdout);
+		if (err) freopen_s(&f, "CONOUT$", "w", stderr);
+	}
+#endif
+}
+
+// log_file = on: the output (stdout and stderr) goes to <file>; the older logs move to <file>.1 ... .5.
+static void open_log(const fs::path& file) {
+	std::error_code ec;
+	fs::create_directories(file.parent_path(), ec);
+	auto old = [&](int n) { return fs::path(file).concat("." + std::to_string(n)); };
+	fs::remove(old(5), ec);
+	for (int n = 4; n >= 1; n--)
+		if (fs::exists(old(n), ec)) fs::rename(old(n), old(n + 1), ec);
+	if (fs::exists(file, ec)) fs::rename(file, old(1), ec);
+	FILE* f = nullptr;
+#ifdef _WIN32
+	if (_wfreopen_s(&f, file.c_str(), L"w", stderr) != 0) return;
+	_dup2(_fileno(stderr), _fileno(stdout));
+#else
+	if (!(f = std::freopen(file.c_str(), "w", stderr))) return;
+	dup2(fileno(stderr), fileno(stdout));
+#endif
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
 }
 
 // Install layout, independent of the working directory:
@@ -41,7 +89,9 @@ static fs::path exe_dir() {
 }
 
 int main(int argc, char** argv) {
+	attach_console();
 	fs::path base = exe_dir();
+	fs::path log;
 	fs::path game = base / "game", user = base / "user", live = base / "live";
 	u32 watch_addr = 0;
 	u64 dump_frame = 0, dump_count = 1, dump_step = 1;
@@ -50,6 +100,7 @@ int main(int argc, char** argv) {
 		if (a == "--game" && i + 1 < argc) game = argv[++i];
 		else if (a == "--user" && i + 1 < argc) user = argv[++i];
 		else if (a == "--live" && i + 1 < argc) live = argv[++i];
+		else if (a == "--log" && i + 1 < argc) log = argv[++i];
 		else if (a == "--trace") log_set_level(LogLevel::trace);
 		else if (a == "--dump-frame" && i + 1 < argc) dump_frame = std::stoull(argv[++i]);
 		else if (a == "--dump-count" && i + 1 < argc) dump_count = std::stoull(argv[++i]);
@@ -90,6 +141,8 @@ int main(int argc, char** argv) {
 		if (ec) fatal("cannot create %s: %s", p.string().c_str(), ec.message().c_str());
 	}
 	config::load(g_paths.settings / "settings.ini");
+	// log_file = on in settings.ini: the output goes to --log, else logs/ next to user/
+	if (config::get().log_file) open_log(log.empty() ? g_paths.user.parent_path() / "logs" / "bomberman.log" : fs::absolute(log));
 	profiles::init();
 	trophies::init();
 	input::set_listener({

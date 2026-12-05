@@ -56,9 +56,15 @@ void fatal(const char* fmt, ...) {
 	log_v(LogLevel::error, fmt, ap);
 	va_end(ap);
 	std::fflush(stderr);
-	// A console opened by double-clicking the exe closes with the process, so also show
-	// the error in a box when stderr is a console (not when it goes to a log file).
-	if (isatty(fileno(stderr))) {
+	// Show the error in a box too when it would otherwise go unseen: stderr is a console that
+	// closes with the process, or there is none (the windowed exe started without a log). Not
+	// when it goes to a log file.
+	int fd = fileno(stderr);
+	bool unseen = fd < 0 || isatty(fd);
+#ifdef _WIN32
+	if (!unseen) unseen = _get_osfhandle(fd) < 0;
+#endif
+	if (unseen) {
 		char msg[1024];
 		std::vsnprintf(msg, sizeof(msg), fmt, ap2);
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Bomberman ULTRA", msg, nullptr);

@@ -19,11 +19,13 @@ were committed.
   README's step-by-step setup still works as before.
 - `tools/release/make_release.ps1` packs a release zip from the committed project, for anyone making
   their own release.
-
 - Setting up (RecompLauncher or `BombermanUltraLive.bat --prepare`) takes the game's PSN package
   (`.pkg`) as well as an installed `NPUB30051` folder. It's installed and decrypted with the latest
   RPCS3, downloaded just for this and deleted afterwards, so your own RPCS3 is never used or
   changed for it.
+- `log_file` in `settings.ini` (Log file on the game's page in RecompLauncher): `on` writes the
+  game's messages to `logs\bomberman.log` and keeps the last five. Off by default; `--log <file>`
+  says where the file goes.
 
 ### Changed
 - Bomberman LIVE files: `make_live.py` (and the RecompLauncher setup) now take the Xbox 360
@@ -45,6 +47,13 @@ were committed.
     trap, and keep playing while their mines wait to be stepped on.
 
 ### Fixed
+- No console window opens next to the game any more. RecompLauncher now starts `bomberman.exe`
+  itself. Run from a terminal, the game still prints there.
+- Closing the game no longer counts as a crash: it used to end with an error code (RecompLauncher
+  said it "stopped itself after a serious error") every time.
+- With `cpu_ai = smart`, the "Only CPU players are left" offer to go straight to the results now
+  waits for you. A computer player's button press used to answer it at once. The computer
+  players keep playing while it's up, as in the original game.
 - The game no longer freezes while you drag its window around. The picture and controls keep
   going during the move.
 - Computer players no longer stop dropping bombs when they still have a remote bomb out that they

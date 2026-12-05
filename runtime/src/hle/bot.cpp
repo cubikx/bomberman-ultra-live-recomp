@@ -1557,6 +1557,12 @@ bool pad(u32 port, input::PadState& out) {
 	return false;
 }
 
+bool drives(u32 port) {
+	for (const Bot& b : g_bots)
+		if (b.active && b.port == port) return true;
+	return false;
+}
+
 void results_screen() {
 	static const u64 exit_at = env_u64("TEST_EXIT_AT_RESULTS");
 	static u64 seen = 0;
@@ -1739,4 +1745,21 @@ void hook_cpu_player(PPUContext& ctx, PPUFunc original) {
 		ctx.r[1] = sp;
 	}
 	LOG_INFO("bot: player %u (difficulty %u, menu slot %u) on pad port %u", player, difficulty, b.difficulty, port);
+}
+
+// Menus (XUI) take their buttons from the game's XInputGetKeystroke (sub_000FB558), called
+// once a frame for any controller (sub_000CD580). The bots' pads are real ports to the game,
+// so without this a bot's bomb press would answer menus meant for the people playing, like
+// the quick-finish offer ("go straight to the results?") when only computer players are
+// left. Keystrokes from a bot's port are skipped here; the bots still play, since a match
+// reads the pads' state, not keystrokes.
+void hook_menu_keystroke(PPUContext& ctx, PPUFunc original) {
+	const u64 self = ctx.r[3], user = ctx.r[4], reserved = ctx.r[5], keystroke = ctx.r[6];
+	constexpr u32 XINPUT_KEYSTROKE_USER = 6, ERROR_EMPTY = 4306;
+	for (int i = 0; i < 16; i++) {
+		ctx.r[3] = self, ctx.r[4] = user, ctx.r[5] = reserved, ctx.r[6] = keystroke;
+		original(ctx);
+		if (u32(ctx.r[3]) != 0 || !bot::drives(ld8(u32(keystroke) + XINPUT_KEYSTROKE_USER))) return;
+	}
+	ctx.r[3] = ERROR_EMPTY;
 }

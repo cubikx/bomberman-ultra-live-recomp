@@ -80,6 +80,12 @@ keyboard = auto
 exit_combo = l2+r2+select+start
 exit_hold_ms = 1000
 )"},
+	{"log_file", R"(# Log file: the game's messages, for looking into a problem.
+#   off - not written (default)
+#   on  - written to logs/bomberman.log next to the user folder (RecompLauncher: the
+#         game's Logs folder), keeping the last five as bomberman.log.1 to .5
+log_file = off
+)"},
 };
 
 // The defaults whose keys are all missing from `seen`, a blank line between them.
@@ -166,6 +172,13 @@ bool apply(const std::string& key, const std::string& value, const std::filesyst
 		if (end == value.c_str() || *end || ms < 100 || ms > 10000)
 			LOG_WARN("config: %s:%d: exit_hold_ms must be 100 to 10000 (got '%s')", file.string().c_str(), line, value.c_str());
 		else g_settings.exit_hold_ms = uint32_t(ms);
+		return true;
+	}
+	if (key == "log_file") {
+		std::string v = lower(value);
+		if (v == "on" || v == "true" || v == "1") g_settings.log_file = true;
+		else if (v == "off" || v == "false" || v == "0") g_settings.log_file = false;
+		else LOG_WARN("config: %s:%d: log_file must be on or off (got '%s')", file.string().c_str(), line, value.c_str());
 		return true;
 	}
 	LOG_WARN("config: %s:%d: unknown setting '%s'", file.string().c_str(), line, key.c_str());

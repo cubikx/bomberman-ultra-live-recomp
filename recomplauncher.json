@@ -69,8 +69,8 @@
     ]
   },
   "start": {
-    "program": ["BombermanUltraLive.bat"],
-    "args": ["--play"]
+    "program": ["recompdata/build/bomberman.exe", "BombermanUltraLive.bat"],
+    "args": ["--game", "{data}/game", "--user", "{data}/user", "--live", "{data}/live", "--log", "{data}/logs/bomberman.log"]
   },
   "config": [
     {
@@ -159,6 +159,17 @@
         { "label": "Off", "set": { "exit_combo": "off" } }
       ],
       "defaults": { "exit_combo": "l2+r2+select+start" }
+    },
+    {
+      "id": "log_file",
+      "label": "Log file",
+      "group": "Troubleshooting",
+      "help": "Writes the game's messages to its Logs folder, for looking into a problem. Keeps the last five.",
+      "choices": [
+        { "label": "Off", "set": { "log_file": "off" } },
+        { "label": "On", "set": { "log_file": "on" } }
+      ],
+      "defaults": { "log_file": "off" }
     }
   ],
   "saves": [
@@ -174,11 +185,11 @@
   },
   "actions": [
     { "id": "user", "label": "Saves and settings", "help": "Settings, saves, profiles and trophies. settings.ini has every option, explained.", "open": "user" },
-    { "id": "logs", "label": "Logs", "help": "The game's output from the last five runs; bomberman.log is the newest.", "open": "logs" },
+    { "id": "logs", "label": "Logs", "help": "The game's messages, with Log file on in its settings: bomberman.log is the newest, then the last five runs.", "open": "logs" },
     { "id": "cache", "label": "Clear cache", "help": "Files the game rebuilds by itself on the next start.", "clear": "user/cache" }
   ],
   "exit_codes": {
-    "1": "The game stopped with an error. The log says why; if it mentions the game files, set the game up again.",
+    "1": "The game stopped with an error. To see why, turn on Log file in the game's settings, play until it happens again and look in its Logs; if it mentions the game files, set the game up again.",
     "2": "The game didn't understand one of its launch options. Check the launch options on the game's page.",
     "120": "The game isn't built yet, or its files are missing. Press Set Up Again on the game's page."
   },

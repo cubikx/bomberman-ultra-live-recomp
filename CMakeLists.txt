@@ -101,6 +101,12 @@ target_compile_options(ppucode PRIVATE ${OUR_FLAGS})
 # HLE functions register themselves from static constructors, so the runtime is
 # linked as object files rather than a static library (which would drop them).
 add_executable(bomberman $<TARGET_OBJECTS:ps3runtime> $<TARGET_OBJECTS:ppucode>)
+if(WIN32)
+	# A windowed program, so starting it opens no console window; main() stays the entry point.
+	# Run from a terminal it still writes there (attach_console in main.cpp).
+	set_target_properties(bomberman PROPERTIES WIN32_EXECUTABLE ON)
+	target_link_options(bomberman PRIVATE /ENTRY:mainCRTStartup)
+endif()
 
 # The executable's icon (Explorer, taskbar, title bar; SDL uses the first icon resource for
 # its window class): the Bomberman head from the game's trophy icons (tools/media/make_icon.py).

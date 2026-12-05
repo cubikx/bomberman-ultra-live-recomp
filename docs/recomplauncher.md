@@ -14,7 +14,7 @@ launcher's setup step.
 | --- | --- |
 | Easy Setup: the player picks their `.pkg` or `NPUB30051` folder | Checked by the launcher: title ID `NPUB30051` (from `PARAM.SFO`, or the package's content ID) |
 | Setup (`prepare`) | `BombermanUltraLive.bat --prepare --game=<folder or .pkg> [--rpcs3=<folder>] [--xbox360=<folder or LIVE package>] [--get-rpcs3] [--install-tools] [--live-voice]`, which runs `tools/launcher/setup.ps1` |
-| Play (`start`) | `BombermanUltraLive.bat --play`: starts `{data}/build/bomberman.exe` with `--game`, `--user` and `--live` in `{data}`, its output in `{data}/logs/bomberman.log` |
+| Play (`start`) | `recompdata/build/bomberman.exe` (`{data}` is always `recompdata` in the game's folder) with `--game`, `--user` and `--live` in `{data}` and `--log {data}/logs/bomberman.log` (written only with `log_file = on` in settings.ini, the Log file setting); `BombermanUltraLive.bat` when the exe isn't there. The exe is a windowed program, so no console opens |
 
 `{data}` is the game's `recompdata` folder (`RECOMPLAUNCHER_DATA`). Everything the port makes is in
 it: `game\` (the copied game files), `generated\` (recompiled code), `build\`, `live\`, `user\`
@@ -118,7 +118,7 @@ log has it), 2 a bad launch option, 120 not built yet.
 
 - **Full screen in Big Picture mode:** the game has no setting or option for starting full screen,
   so it can't follow `RECOMPLAUNCHER_MODE=bigpicture`.
-- **Looks** are off: the game starts through `BombermanUltraLive.bat`, so the launcher can't see
-  that it draws with Vulkan.
+- **Looks** are off. They were blocked by starting through `BombermanUltraLive.bat`; now that the
+  launcher starts `bomberman.exe` itself they could be tried (`looks` in `recomplauncher.json`).
 - **Linux / Steam Deck:** untested. The setup step needs Windows' build tools, so it won't work
   through Proton.
