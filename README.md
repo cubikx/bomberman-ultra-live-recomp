@@ -65,11 +65,13 @@ The switches named below are in `user\settings\settings.ini`.
 [RecompLauncher](https://recomplauncher.com) installs, builds and updates the port for you:
 
 1. In RecompLauncher, install **Bomberman ULTRA LIVE!**.
-2. On the setup screen, pick your `NPUB30051` folder, as installed on your PS3 or in RPCS3
-   (`dev_hdd0\game\NPUB30051`). It must be version 01.04. Setting up decrypts `EBOOT.BIN` for you
-   with RPCS3: the one the folder is in, an RPCS3 folder you pick, or one it downloads just for
-   this. Optionally pick your Xbox 360 folder too, for [Bomberman LIVE](#optional-bomberman-live)
-   (Step A).
+2. On the setup screen, pick the game's PSN package (`.pkg`), or your `NPUB30051` folder as
+   installed on your PS3 or in RPCS3 (`dev_hdd0\game\NPUB30051`). It must be version 01.04.
+   Setting up installs and decrypts it for you with RPCS3. A `.pkg` always uses the latest RPCS3,
+   downloaded just for this and deleted afterwards. A folder uses the RPCS3 it's in, an RPCS3
+   folder you pick, or that download. Optionally pick your Xbox 360 copy too, for
+   [Bomberman LIVE](#optional-bomberman-live): the game's Xbox Live Arcade package (the `LIVE` file
+   in `Content\0000000000000000\5841083F\000D0000`) or a folder as in Step A.
 3. Tick **Install the build tools** (it installs only what your PC is missing) and press Set Up.
    The game is built on your PC from your copy: 5 to 15 minutes the first time.
 4. Press Play. The game's settings are on its page in the launcher too.
@@ -79,7 +81,7 @@ trophies are in the game's `recompdata\user\` folder (**Saves and settings** on 
 
 **Without RecompLauncher, in one command:** once the tools from [What you need](#what-you-need) are
 installed, `BombermanUltraLive.bat` does the decrypting and Steps 3 and 4 into `recompdata\` in
-this folder, and then starts the game. Give it your game folder, for example RPCS3's:
+this folder, and then starts the game. Give it your game's `.pkg` or its folder, for example RPCS3's:
 
 ```powershell
 .\BombermanUltraLive.bat --prepare "--game=C:\RPCS3\dev_hdd0\game\NPUB30051"
@@ -90,10 +92,10 @@ this folder, and then starts the game. Give it your game folder, for example RPC
 ```
 
 Options for the first command:
-- `"--rpcs3=<folder>"`: the RPCS3 to decrypt with, when the game folder isn't inside one.
-- `--get-rpcs3`: no RPCS3? Download it from its GitHub releases just for decrypting.
+- `"--rpcs3=<folder>"`: the RPCS3 to decrypt a game folder with, when the folder isn't inside one.
+- `--get-rpcs3`: download RPCS3 from its GitHub releases just for this. Needed for a `.pkg`.
 - `--install-tools`: install the missing tools with winget.
-- `--xbox360=xbox360 --live-voice`: make the Bomberman LIVE files as well.
+- `"--xbox360=<folder or LIVE package>" --live-voice`: make the Bomberman LIVE files as well.
 
 ---
 
@@ -303,20 +305,21 @@ without it the Save Settings button stays hidden as on the PS3.
 ### Step A: Put the Xbox 360 game files in `xbox360\`
 
 1. From your 360 copy, take `default.xex` and the `newmedia` folder. Extract them if they are
-   in an archive.
-2. **Decrypt the executable** with xextool (a common Xbox 360 homebrew tool):
-   `xextool -e u -o default_dec.xex default.xex`
-3. Place them in this project folder, so you get:
+   in an archive. `default.xex` can stay as it is: `make_live.py` decrypts it by itself.
+   Have the game's Xbox Live Arcade package instead (the `LIVE` file in
+   `Content\0000000000000000\5841083F\000D0000`)? Skip this step and give `make_live.py` that
+   file in Step C: it reads the package itself.
+2. Place them in this project folder, so you get:
 
    ```
    xbox360\
-     default_dec.xex
+     default.xex
      newmedia\
        XUIResource2.xzp
        music.xwb
    ```
 
-   (Other files in the folder are ignored.)
+   (Other files in the folder are ignored. A `default_dec.xex` made with xextool before works too.)
 
 ### Step B: Get vgmstream (for the voice)
 
@@ -334,7 +337,7 @@ This converts the 360 files and writes 23 files to `live\` (pictures, text in 7 
 the Save Custom Settings screen and the voice). It does not change your game files. If `live\` is ever lost, run the command
 again: it makes exactly the same files from the originals.
 
-Options, if your files are elsewhere: `python -I tools/media/make_live.py <360 folder>
+Options, if your files are elsewhere: `python -I tools/media/make_live.py <360 folder or LIVE package>
 --ps3 <PS3 game folder> --out <folder> --vgmstream <vgmstream-cli.exe>`, or `--no-voice` to
 make everything except the voice.
 

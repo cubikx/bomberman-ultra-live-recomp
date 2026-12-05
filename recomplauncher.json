@@ -10,17 +10,17 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your Bomberman ULTRA game folder (NPUB30051, version 01.04)",
-      "help": "The folder from your PS3 or RPCS3 that holds PARAM.SFO and USRDIR, like RPCS3's dev_hdd0\\game\\NPUB30051. Setting up decrypts its EBOOT.BIN with RPCS3 and copies what the game needs, so you can move or delete the folder afterwards.",
-      "formats": [{ "type": "folder" }],
+      "label": "Your Bomberman ULTRA game: its .pkg or its NPUB30051 folder (version 01.04)",
+      "help": "The game's PSN package (.pkg), or the folder from your PS3 or RPCS3 that holds PARAM.SFO and USRDIR, like RPCS3's dev_hdd0\\game\\NPUB30051. Setting up installs and decrypts it with RPCS3 and copies what the game needs, so you can move or delete it afterwards.",
+      "formats": [{ "type": "file", "extensions": ["pkg"] }, { "type": "folder" }],
       "check": { "ids": ["NPUB30051"] }
     },
     {
       "id": "rpcs3",
       "role": "other",
       "optional": true,
-      "label": "Optional: your RPCS3 folder, to decrypt the game",
-      "help": "Only needed when your game folder isn't inside RPCS3 (dev_hdd0\\game). Without either, setting up can download RPCS3 for this one step.",
+      "label": "Optional: your RPCS3 folder, to install and decrypt the game",
+      "help": "Only needed when your game folder isn't inside RPCS3 (dev_hdd0\\game). Without either, setting up can download RPCS3 for this one step. A .pkg always uses a freshly downloaded RPCS3, never this one.",
       "formats": [{ "type": "folder" }]
     },
     {
@@ -28,8 +28,8 @@
       "role": "other",
       "optional": true,
       "label": "Optional: your Bomberman LIVE (Xbox 360) folder, for the Bomberman LIVE look and Custom Arenas",
-      "help": "A folder holding default_dec.xex (default.xex decrypted with xextool: xextool -e u -o default_dec.xex default.xex) and the game's newmedia folder.",
-      "formats": [{ "type": "folder" }]
+      "help": "The game's Xbox Live Arcade package (the LIVE file in Content\\0000000000000000\\5841083F\\000D0000), or a folder holding its default.xex and newmedia folder. Setting up decrypts default.xex by itself.",
+      "formats": [{ "type": "file" }, { "type": "folder" }]
     }
   ],
   "prepare": {
@@ -54,7 +54,7 @@
       {
         "id": "get_rpcs3",
         "label": "Get RPCS3 to decrypt the game",
-        "note": "Only when no RPCS3 is found: downloads RPCS3 (about 40 MB) from its GitHub releases, decrypts EBOOT.BIN with it, then deletes it.",
+        "note": "For a .pkg, or a game folder with no RPCS3 found: downloads RPCS3 (about 40 MB) from its GitHub releases, installs and decrypts the game with it, then deletes it. Needed for a .pkg.",
         "os": ["windows"],
         "default": true,
         "args": ["--get-rpcs3"]

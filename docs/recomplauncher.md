@@ -12,18 +12,19 @@ launcher's setup step.
 
 | Launcher step | What runs |
 | --- | --- |
-| Easy Setup: the player picks their `NPUB30051` folder | Checked by the launcher: `PARAM.SFO` title ID `NPUB30051` |
-| Setup (`prepare`) | `BombermanUltraLive.bat --prepare --game=<folder> [--rpcs3=<folder>] [--xbox360=<folder>] [--get-rpcs3] [--install-tools] [--live-voice]`, which runs `tools/launcher/setup.ps1` |
+| Easy Setup: the player picks their `.pkg` or `NPUB30051` folder | Checked by the launcher: title ID `NPUB30051` (from `PARAM.SFO`, or the package's content ID) |
+| Setup (`prepare`) | `BombermanUltraLive.bat --prepare --game=<folder or .pkg> [--rpcs3=<folder>] [--xbox360=<folder or LIVE package>] [--get-rpcs3] [--install-tools] [--live-voice]`, which runs `tools/launcher/setup.ps1` |
 | Play (`start`) | `BombermanUltraLive.bat --play`: starts `{data}/build/bomberman.exe` with `--game`, `--user` and `--live` in `{data}`, its output in `{data}/logs/bomberman.log` |
 
 `{data}` is the game's `recompdata` folder (`RECOMPLAUNCHER_DATA`). Everything the port makes is in
 it: `game\` (the copied game files), `generated\` (recompiled code), `build\`, `live\`, `user\`
 (settings, saves, profiles, trophies), `logs\` and `cache\`.
 
-`setup.ps1` checks the copy (title ID and version 01.04 from `PARAM.SFO`), copies it into
+`setup.ps1` installs a `.pkg` first (see below), checks the copy (title ID and version 01.04 from `PARAM.SFO`), copies it into
 `{data}\game`, decrypts `EBOOT.BIN` into `{data}\game\USRDIR\EBOOT.elf` (see below), checks for the build tools (and with `--install-tools` installs what's missing
 with winget), recompiles, builds with CMake and Ninja (`-DGENERATED_DIR={data}/generated`), and
-makes the Bomberman LIVE files if given the 360 folder. Each part has a stamp of what it was made
+makes the Bomberman LIVE files if given the 360 folder or package (`make_live.py` decrypts `default.xex`
+in memory with `tools/media/xex.py`: the public Xbox 360 retail key and Windows' AES, no xextool). Each part has a stamp of what it was made
 from (the recompiler and the ELF; the runtime sources and `CMakeLists.txt`; the 360 folder and
 `tools/media`), so a run after an update redoes only what changed, and prints
 `progress 1 Already built` when nothing did. `keeps_copy` lets the launcher run it after an update
@@ -49,6 +50,31 @@ option), since it otherwise refuses to run from a temp or OneDrive folder.
 Without any of them the step stops with `wrong-input rpcs3`, which reopens that row. A copy that
 already has a decrypted `USRDIR\EBOOT.elf` is used as it is. `{data}\cache\eboot-decrypted-from.txt`
 holds the hash of the `EBOOT.BIN` it came from, so reruns don't decrypt again.
+
+### Installing the PSN package
+
+Given a `.pkg`, `setup.ps1` checks its header (`\x7FPKG`, content ID with `NPUB30051`), then has
+RPCS3 install it: `rpcs3 --allow-any-location --headless --installpkg <pkg>`, with no window, in
+about a second. This always uses the download above in `{data}\cache\rpcs3` (so it needs
+`--get-rpcs3`), never the player's RPCS3: theirs may be out of date or broken, and RPCS3
+installs into its own `dev_hdd0`, which would add the game to their library. The installed
+`dev_hdd0\game\NPUB30051` then goes through the folder steps (copy, decrypt with that same
+download) and `cache\rpcs3` is deleted. RPCS3 0.0.43 and 0.0.44 crash
+while closing after a headless install; the files are complete by then, so success is judged by
+`PARAM.SFO` and `USRDIR\EBOOT.BIN` being there, and its output is kept out of the setup's.
+`{data}\cache\pkg-installed-from.txt` holds the package's hash, so a rerun with the same package
+doesn't install it again.
+
+The official package (`UP0555-NPUB30051_00-BMANLICENSEGAME1`) is version 01.04 already. Its
+`EBOOT.BIN` calls `sceNpDrmVerifyUpgradeLicense`, which the runtime answers with `CELL_OK`, the
+licensed path, so it plays the full game like any other copy.
+
+### Reading the Xbox 360 package
+
+`tools/media/stfs.py` reads the files out of an STFS package (`LIVE`, `PIRS` or `CON`) as they
+are stored, with no keys. `make_live.py` takes the three files it needs from it into a temp
+folder. Only contiguous files, or fragmented ones in read-only packages, are read; Bomberman
+LIVE's package is read-only with every file contiguous.
 
 Exit codes the launcher explains to the player (`exit_codes`): 1 a fatal error in the game (the
 log has it), 2 a bad launch option, 120 not built yet.

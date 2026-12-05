@@ -4,6 +4,8 @@
 #   --game=<folder>     your NPUB30051 folder (PARAM.SFO, USRDIR\...). Copied into the data folder, so
 #                       later runs (after an update) work without it. Its USRDIR\EBOOT.BIN is
 #                       decrypted with RPCS3, unless a decrypted USRDIR\EBOOT.elf is already there.
+#   --game=<file.pkg>   or the game's PSN package: installed and decrypted with an RPCS3 downloaded
+#                       into cache\ (needs --get-rpcs3; never your own RPCS3), then as above
 #   --rpcs3=<folder>    optional: the RPCS3 to decrypt EBOOT.BIN with. Without it, the RPCS3 the game
 #                       folder is installed in (...\dev_hdd0\game\NPUB30051) is used, if there is one.
 #   --get-rpcs3         with no RPCS3 to use: download it from its GitHub releases into cache\,
@@ -12,7 +14,9 @@
 #   --install-tools     install the missing build tools with winget (accepting the Visual Studio
 #                       Build Tools license, and those of LLVM, CMake, Ninja, Python and Git)
 #   --xbox360=<folder>  optional: your Xbox 360 files for the Bomberman LIVE look and Custom Arenas
-#                       (default_dec.xex and newmedia\), made into live\ by tools\media\make_live.py
+#                       (default.xex as it comes, or default_dec.xex, and newmedia\; or the game's
+#                       Xbox Live Arcade package, the LIVE file), made into live\ by
+#                       tools\media\make_live.py, which decrypts default.xex itself
 #   --live-voice        with --xbox360: download vgmstream from its GitHub releases for the voice
 #
 # Prints "progress <0-1> <text>" lines. Each part runs only when what it's made from changed, so a
@@ -150,6 +154,7 @@ function Find-Rpcs3 {
 		Stop-WrongInput 'rpcs3' 'No rpcs3.exe in that folder. Pick the folder RPCS3 is installed in.'
 	}
 	$d = $Game
+	if (-not $d) { return $null }
 	for ($k = 0; $k -lt 4; $k++) {
 		$d = Split-Path $d -Parent
 		if (-not $d) { break }
@@ -160,8 +165,8 @@ function Find-Rpcs3 {
 }
 # The latest RPCS3 for Windows from its GitHub releases, checked against its published SHA-256,
 # unpacked into cache\rpcs3 (deleted again after decrypting).
-function Get-Rpcs3 {
-	Out-Progress 0.03 'Downloading RPCS3 to decrypt the game (about 40 MB)'
+function Get-Rpcs3([double]$at = 0.03) {
+	Out-Progress $at 'Downloading RPCS3 (about 40 MB)'
 	[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 	$dir = Join-Path $Data 'cache\rpcs3'
 	$tmp = Join-Path ([IO.Path]::GetTempPath()) 'bomberman-rpcs3'
@@ -217,9 +222,66 @@ function Invoke-Decrypt([string]$exe, [string]$bin) {
 	return $null
 }
 
+# --- installing the PSN package ------------------------------------------------------------------
+# RPCS3 installs it (rpcs3 --headless --installpkg), so again no keys live here. It installs into
+# its own dev_hdd0, so it is always a fresh download in cache\rpcs3 (also used to decrypt, then
+# deleted): never the player's RPCS3, which may be out of date and would get the game added.
+$PkgStamp = Join-Path $Data 'cache\pkg-installed-from.txt'   # hash of the package game\ came from
+$PkgRpcs3 = $null   # the downloaded RPCS3 that installed the package
+# Installs the package with that RPCS3; returns the game folder it made.
+function Install-Pkg([string]$exe, [string]$pkg) {
+	$root = Split-Path $exe
+	$logDir = Join-Path $root 'log'
+	if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
+	$target = Join-Path $root 'dev_hdd0\game\NPUB30051'
+	foreach ($extra in @('--allow-any-location ', '')) {
+		Remove-Item $target -Recurse -Force -ErrorAction SilentlyContinue
+		$psi = New-Object Diagnostics.ProcessStartInfo $exe
+		$psi.Arguments = "$extra--headless --installpkg `"$pkg`""
+		$psi.WorkingDirectory = $root
+		$psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+		$psi.RedirectStandardInput = $true
+		$psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true   # kept out of the setup's output
+		$p = [Diagnostics.Process]::Start($psi)
+		$p.StandardInput.Close()
+		[void]$p.StandardOutput.ReadToEndAsync(); [void]$p.StandardError.ReadToEndAsync()
+		# RPCS3 may crash while closing after a headless install; the files are complete by then.
+		if (-not $p.WaitForExit(600000)) { try { $p.Kill() } catch { }; return $null }
+		if ((Test-Path (Join-Path $target 'PARAM.SFO')) -and (Test-Path (Join-Path $target 'USRDIR\EBOOT.BIN'))) { return $target }
+	}
+	return $null
+}
+
 Out-Progress 0.01 'Checking your copy of the game'
 New-Item -ItemType Directory -Force -Path (Join-Path $Data 'cache') | Out-Null
+$pkgHash = $null
+if ($Game -and (Test-Path $Game -PathType Leaf)) {
+	$Game = [IO.Path]::GetFullPath($Game)
+	$head = New-Object byte[] 0x60
+	$fs = [IO.File]::OpenRead($Game); try { [void]$fs.Read($head, 0, $head.Length) } finally { $fs.Close() }
+	if ([BitConverter]::ToString($head, 0, 4) -ne '7F-50-4B-47') { Stop-WrongInput 'game' 'That file isn''t a PS3 package (.pkg). Pick the game''s .pkg, or its NPUB30051 folder.' }
+	$contentId = [Text.Encoding]::ASCII.GetString($head, 0x30, 0x24).TrimEnd([char]0)
+	if ($contentId.Length -lt 16 -or $contentId.Substring(7, 9) -ne 'NPUB30051') { Stop-WrongInput 'game' "That package is $contentId, not Bomberman ULTRA (NPUB30051, the North American PSN release)." }
+	$pkgHash = Get-FileSha $Game
+	if ((Test-Path $PkgStamp) -and ((Get-Content $PkgStamp -Raw).Trim() -eq $pkgHash) -and (Test-Path (Join-Path $GameDir 'USRDIR\EBOOT.elf'))) {
+		$Game = $null; $pkgHash = $null   # installed from this package before: game\ is ready
+	} else {
+		Remove-Item $PkgStamp -Force -ErrorAction SilentlyContinue
+		if (-not $GetRpcs3) {
+			Stop-WrongInput 'game' 'Installing the game''s .pkg needs RPCS3, downloaded just for this: tick "Get RPCS3 to decrypt the game" on the setup screen, or pick the game''s installed NPUB30051 folder instead.'
+		}
+		$pkgFile = $Game
+		$PkgRpcs3 = Get-Rpcs3 0.012
+		Out-Progress 0.015 'Installing the game package with RPCS3'
+		$Game = Install-Pkg $PkgRpcs3 $pkgFile
+		if (-not $Game) {
+			Remove-Item (Join-Path $Data 'cache\rpcs3') -Recurse -Force -ErrorAction SilentlyContinue
+			Stop-Setup @("RPCS3 couldn't install $pkgFile.", 'Update RPCS3, or install the package in RPCS3 yourself (File, Install Packages) and pick the game''s NPUB30051 folder.')
+		}
+	}
+}
 if ($Game) {
+	if (-not $pkgHash) { Remove-Item $PkgStamp -Force -ErrorAction SilentlyContinue }   # game\ comes from a folder now
 	$Game = [IO.Path]::GetFullPath($Game)
 	if (-not (Test-Path $Game -PathType Container)) { Stop-WrongInput 'game' "That isn't a folder. Pick your game's NPUB30051 folder." }
 	$sfoPath = Join-Path $Game 'PARAM.SFO'
@@ -250,7 +312,7 @@ if ($Game) {
 		$current = (Test-Path $dstElf) -and (Test-Path $DecryptStamp) -and ((Get-Content $DecryptStamp -Raw).Trim() -eq $binHash)
 		if (-not $current) {
 			Remove-Item $DecryptStamp -Force -ErrorAction SilentlyContinue
-			$rpcs3Exe = Find-Rpcs3
+			$rpcs3Exe = if ($PkgRpcs3) { $PkgRpcs3 } else { Find-Rpcs3 }
 			$downloaded = $false
 			if (-not $rpcs3Exe) {
 				if (-not $GetRpcs3) {
@@ -273,8 +335,13 @@ if ($Game) {
 		}
 	}
 }
+if ($pkgHash) {
+	# game\ has what the package installed: the RPCS3 that installed it is no longer needed
+	Remove-Item (Join-Path $Data 'cache\rpcs3') -Recurse -Force -ErrorAction SilentlyContinue
+	Set-Content -Path $PkgStamp -Value $pkgHash -Encoding ASCII
+}
 $Elf = Join-Path $GameDir 'USRDIR\EBOOT.elf'
-if (-not (Test-Path $Elf)) { Stop-WrongInput 'game' 'Pick your NPUB30051 folder to set the game up.' }
+if (-not (Test-Path $Elf)) { Stop-WrongInput 'game' 'Pick your NPUB30051 folder or the game''s .pkg to set the game up.' }
 
 # --- what needs doing ----------------------------------------------------------------------------
 $elfHash = Get-FileSha $Elf
@@ -283,8 +350,12 @@ $buildStamp = Get-StringHash ($recompStamp + (Get-TreeHash @('runtime', 'CMakeLi
 $liveStamp = $null
 if ($Xbox) {
 	$Xbox = [IO.Path]::GetFullPath($Xbox)
-	if (-not (Test-Path (Join-Path $Xbox 'default_dec.xex'))) { Stop-WrongInput 'xbox360' 'No default_dec.xex in that folder. Decrypt default.xex with xextool (xextool -e u -o default_dec.xex default.xex) and put it in the folder.' }
-	if (-not (Test-Path (Join-Path $Xbox 'newmedia\XUIResource2.xzp'))) { Stop-WrongInput 'xbox360' 'No newmedia\XUIResource2.xzp in that folder. Copy the game''s newmedia folder into it.' }
+	if (Test-Path $Xbox -PathType Leaf) {
+		# the game's Xbox Live Arcade package itself (a LIVE file): make_live.py reads it with stfs.py
+		if ((Get-Magic $Xbox) -notin @('4C495645', '50495253', '434F4E20')) { Stop-WrongInput 'xbox360' 'That file isn''t an Xbox 360 package. Pick Bomberman LIVE''s package (the LIVE file in Content\0000000000000000\5841083F\000D0000) or the folder holding its default.xex.' }
+	}
+	elseif (-not ((Test-Path (Join-Path $Xbox 'default.xex')) -or (Test-Path (Join-Path $Xbox 'default_dec.xex')))) { Stop-WrongInput 'xbox360' 'No default.xex in that folder. Pick the folder holding Bomberman LIVE''s default.xex and newmedia folder.' }
+	elseif (-not (Test-Path (Join-Path $Xbox 'newmedia\XUIResource2.xzp'))) { Stop-WrongInput 'xbox360' 'No newmedia\XUIResource2.xzp in that folder. Copy the game''s newmedia folder into it.' }
 	$liveStamp = Get-StringHash ("$Xbox|$Voice|$elfHash|" + (Get-TreeHash @('tools\media')))
 }
 $needRecomp = -not ((Test-Stamp $Gen $recompStamp) -and (Test-Path (Join-Path $Gen 'ppu_funcs.h')))

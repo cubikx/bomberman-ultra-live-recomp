@@ -2,7 +2,7 @@
 rem Sets up and starts Bomberman ULTRA LIVE! from your own copy of the game, in one program.
 rem RecompLauncher runs it (see recomplauncher.json); you can run it yourself too.
 rem
-rem   BombermanUltraLive.bat --prepare --game=<NPUB30051 folder> [--install-tools] [--xbox360=<folder>] [--live-voice]
+rem   BombermanUltraLive.bat --prepare --game=<NPUB30051 folder or .pkg> [--install-tools] [--xbox360=<folder or LIVE package>] [--live-voice]
 rem       Copies the game files you need into the data folder, recompiles the game code and builds the
 rem       game there (5 to 15 minutes the first time). Run again after an update: it only does what
 rem       changed, and prints "progress 1 Already built" when nothing did. Details: tools\launcher\setup.ps1.

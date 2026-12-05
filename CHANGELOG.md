@@ -20,7 +20,16 @@ were committed.
 - `tools/release/make_release.ps1` packs a release zip from the committed project, for anyone making
   their own release.
 
+- Setting up (RecompLauncher or `BombermanUltraLive.bat --prepare`) takes the game's PSN package
+  (`.pkg`) as well as an installed `NPUB30051` folder. It's installed and decrypted with the latest
+  RPCS3, downloaded just for this and deleted afterwards, so your own RPCS3 is never used or
+  changed for it.
+
 ### Changed
+- Bomberman LIVE files: `make_live.py` (and the RecompLauncher setup) now take the Xbox 360
+  `default.xex` as it comes and decrypt it themselves, so there's no xextool step. A
+  `default_dec.xex` you made before still works. They also take the game's Xbox Live Arcade
+  package (the `LIVE` file) in place of a folder, so nothing needs extracting from it first.
 - Computer players (`cpu_ai = smart`) play more like people:
   - They now and then back away from a player with much better power-ups, keeping about 5 tiles
     away for a few seconds (most often on Easy, least on Hard), and step away from anyone they've

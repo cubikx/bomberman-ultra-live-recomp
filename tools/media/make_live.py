@@ -3,7 +3,9 @@
 # live/ folder is remade exactly from the originals.
 # usage: python -I make_live.py [<360 game folder>] [--ps3 <PS3 game folder>] [--out <dir>]
 #                               [--vgmstream <vgmstream-cli>] [--no-voice]
-#   <360 game folder>  default_dec.xex (decrypted) and newmedia/ (XUIResource2.xzp, music.xwb);
+#   <360 game folder>  default.xex (as on the disc; decrypted here, see xex.py) or default_dec.xex,
+#           and newmedia/ (XUIResource2.xzp, music.xwb); or the game's Xbox Live Arcade
+#           package itself (the LIVE file, read with stfs.py);
 #           default: xbox360/ next to the PS3 game folder
 #   --ps3   the PS3 game folder (USRDIR/media.zip, USRDIR/Bman.bnk); default: game/ beside
 #           bomberman.exe when run from an install's tools/media/, else this repo's NPUB30051/
@@ -34,7 +36,9 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pstex
+import stfs
 import vag
+import xex as xexfile
 import xur
 
 # Bman.bnk (Sony BNK v3): data section offset at file 0x10. Wave entry of bombermanLive
@@ -42,12 +46,12 @@ import xur
 BANK_DATA_AT, VOICE_ENTRY, VOICE_OFFSET, VOICE_SIZE, VOICE_RATE = 0x10, 0xBE0, 0x23CA0, 0xBD10, 44050
 XWB_VOICE = 72   # music.xwb stream (1-based) named bombermanLive
 
-# The Save Custom Settings scene the PS3 port left out, from the XUIZ in default_dec.xex.
+# The Save Custom Settings scene the PS3 port left out, from the XUIZ in default.xex.
 # Used with either presentation (runtime/src/hle/media_patch.cpp).
 SAVE_SCREEN = 'SaveMatchScreen.xui'
 SAVE_SCREEN_XUR = 'resource/scenes/SaveMatchScreen.xur'
 
-# PS3 texture name -> path in the 360 packages ('xex:' = the XUIZ in default_dec.xex)
+# PS3 texture name -> path in the 360 packages ('xex:' = the XUIZ in default.xex)
 TEXTURES = {
 	'A': 'xex:resource/A.png', 'B': 'xex:resource/B.png',
 	'X': 'xex:resource/X.png', 'Y': 'xex:resource/Y.png',
@@ -103,7 +107,7 @@ def find_vgmstream(given):
 
 def main():
 	ap = argparse.ArgumentParser(description='Make the Bomberman LIVE files (live/) from the 360 and PS3 originals.')
-	ap.add_argument('x360', nargs='?', help='360 game folder (default_dec.xex, newmedia/); default: xbox360/ next to the PS3 game folder')
+	ap.add_argument('x360', nargs='?', help='360 game folder (default.xex or default_dec.xex, newmedia/) or its LIVE package; default: xbox360/ next to the PS3 game folder')
 	ap.add_argument('--ps3', help='PS3 game folder (USRDIR/media.zip, USRDIR/Bman.bnk)')
 	ap.add_argument('--out', help='output folder (default: live/ next to the PS3 game folder)')
 	ap.add_argument('--vgmstream', help='vgmstream-cli executable')
@@ -120,16 +124,43 @@ def main():
 		if not vgm:
 			sys.exit('vgmstream-cli not found (needed for the voice): pass --vgmstream <exe>, or --no-voice.\n'
 			         'Download vgmstream-win64.zip from https://github.com/vgmstream/vgmstream/releases')
-	for f in ('default_dec.xex', 'newmedia/XUIResource2.xzp', 'newmedia/music.xwb'):
+	if os.path.isfile(src):
+		# The Xbox Live Arcade package itself: take the three files out of it first.
+		if not stfs.is_package(src):
+			sys.exit(f'{src}: not an Xbox 360 package or game folder')
+		with tempfile.TemporaryDirectory() as tmp:
+			pkg = stfs.Package(src)
+			try:
+				for f in ('default.xex', 'newmedia/XUIResource2.xzp', 'newmedia/music.xwb'):
+					pkg.extract(f, os.path.join(tmp, *f.split('/')))
+			except KeyError as e:
+				sys.exit(f'{src}: no {e.args[0]} in this package: is it Bomberman LIVE ({pkg.display_name or pkg.title_id})?')
+			except ValueError as e:
+				sys.exit(f'{src}: {e}')
+			finally:
+				pkg.close()
+			make(tmp, ps3, out, vgm)
+	else:
+		make(src, ps3, out, vgm)
+
+
+def make(src, ps3, out, vgm):
+	xex_path = next((os.path.join(src, f) for f in ('default_dec.xex', 'default.xex') if os.path.exists(os.path.join(src, f))), None)
+	if not xex_path:
+		sys.exit(f'360 file missing: {os.path.join(src, "default.xex")}')
+	for f in ('newmedia/XUIResource2.xzp', 'newmedia/music.xwb'):
 		if not os.path.exists(os.path.join(src, f)):
 			sys.exit(f'360 file missing: {os.path.join(src, f)}')
 	print(f'360: {src}\nPS3: {ps3}\nout: {out}')
 	media = zipfile.ZipFile(os.path.join(ps3, 'USRDIR', 'media.zip'))
 
-	xex = open(os.path.join(src, 'default_dec.xex'), 'rb').read()
+	try:
+		xex = xexfile.load(xex_path)
+	except (ValueError, RuntimeError) as e:
+		sys.exit(f'{xex_path}: {e}')
 	at = xex.find(b'XUIZ')
 	if at < 0:
-		sys.exit('default_dec.xex has no XUIZ package (is it decrypted?)')
+		sys.exit(f'{xex_path} has no XUIZ package: is it the default.xex of Bomberman LIVE?')
 	pkgs = {'xex': pstex.xuiz_files(xex, at),
 	        'xzp': pstex.xuiz_files(open(os.path.join(src, 'newmedia', 'XUIResource2.xzp'), 'rb').read())}
 	os.makedirs(out, exist_ok=True)
