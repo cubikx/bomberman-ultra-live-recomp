@@ -8,7 +8,8 @@ if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
 	message(FATAL_ERROR "Build with clang / clang-cl: the generated code relies on [[clang::musttail]].")
 endif()
 
-set(GENERATED_DIR ${CMAKE_SOURCE_DIR}/game/generated)
+# The recompiler's output. BombermanUltraLive.bat --prepare passes its own (under the data folder).
+set(GENERATED_DIR ${CMAKE_SOURCE_DIR}/game/generated CACHE PATH "Recompiled game code (recomp/recompile.py output)")
 if(NOT EXISTS ${GENERATED_DIR}/ppu_funcs.h)
 	message(FATAL_ERROR "Run the recompiler first:\n  python -I recomp/recompile.py NPUB30051/USRDIR/EBOOT.elf game/generated")
 endif()

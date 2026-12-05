@@ -29,3 +29,7 @@ xbox360/
 
 # old debug output and test leftovers
 scratch/
+
+# RecompLauncher setup output when run from the project (BombermanUltraLive.bat), and release zips
+recompdata/
+dist/

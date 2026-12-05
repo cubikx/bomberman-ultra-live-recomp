@@ -1,5 +1,7 @@
 # Bomberman ULTRA LIVE! recomp for Windows
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 **Bomberman ULTRA LIVE!** is a native Windows port of *Bomberman ULTRA* (PS3, PlayStation Network release `NPUB30051`,
 version 01.04). The PS3 game code is recompiled to C++ and runs with its own graphics
 (Vulkan), audio, input and save system. No emulator is involved.
@@ -55,6 +57,43 @@ The switches named below are in `user\settings\settings.ini`.
 
 **Not yet implemented:** 
 - Online play. The game's PSN features are switched off, so this is currently local multiplayer only.
+
+---
+
+## The easy way: RecompLauncher
+
+[RecompLauncher](https://recomplauncher.com) installs, builds and updates the port for you:
+
+1. In RecompLauncher, install **Bomberman ULTRA LIVE!**.
+2. On the setup screen, pick your `NPUB30051` folder, as installed on your PS3 or in RPCS3
+   (`dev_hdd0\game\NPUB30051`). It must be version 01.04. Setting up decrypts `EBOOT.BIN` for you
+   with RPCS3: the one the folder is in, an RPCS3 folder you pick, or one it downloads just for
+   this. Optionally pick your Xbox 360 folder too, for [Bomberman LIVE](#optional-bomberman-live)
+   (Step A).
+3. Tick **Install the build tools** (it installs only what your PC is missing) and press Set Up.
+   The game is built on your PC from your copy: 5 to 15 minutes the first time.
+4. Press Play. The game's settings are on its page in the launcher too.
+
+Updates are rebuilt by themselves, without asking for your copy again. Your settings, saves and
+trophies are in the game's `recompdata\user\` folder (**Saves and settings** on its page).
+
+**Without RecompLauncher, in one command:** once the tools from [What you need](#what-you-need) are
+installed, `BombermanUltraLive.bat` does the decrypting and Steps 3 and 4 into `recompdata\` in
+this folder, and then starts the game. Give it your game folder, for example RPCS3's:
+
+```powershell
+.\BombermanUltraLive.bat --prepare "--game=C:\RPCS3\dev_hdd0\game\NPUB30051"
+```
+
+```powershell
+.\BombermanUltraLive.bat
+```
+
+Options for the first command:
+- `"--rpcs3=<folder>"`: the RPCS3 to decrypt with, when the game folder isn't inside one.
+- `--get-rpcs3`: no RPCS3? Download it from its GitHub releases just for decrypting.
+- `--install-tools`: install the missing tools with winget.
+- `--xbox360=xbox360 --live-voice`: make the Bomberman LIVE files as well.
 
 ---
 
@@ -145,9 +184,10 @@ cd bomberman-ultra-live-recomp
    ```
 
 3. **Decrypt the executable.** `USRDIR\EBOOT.BIN` is encrypted; the port needs the decrypted
-   `EBOOT.elf` next to it. With [RPCS3](https://rpcs3.net/) and your license (`.rap` file)
-   installed: **Utilities → Decrypt PS3 Binaries**, select `USRDIR\EBOOT.BIN`. RPCS3 writes
-   `EBOOT.elf`; make sure it ends up as `NPUB30051\USRDIR\EBOOT.elf`.
+   `EBOOT.elf` next to it. In [RPCS3](https://rpcs3.net/): **Utilities → Decrypt PS3 Binaries**,
+   select `USRDIR\EBOOT.BIN`. RPCS3 writes `EBOOT.elf`; make sure it ends up as
+   `NPUB30051\USRDIR\EBOOT.elf`. No `.rap` license file is needed for this game's executable.
+   From PowerShell, the same is: `& <RPCS3 folder>\rpcs3.exe --decrypt NPUB30051\USRDIR\EBOOT.BIN`.
 
    When done, `NPUB30051\USRDIR\EBOOT.elf` must exist. The game must be **version 01.04**.
 

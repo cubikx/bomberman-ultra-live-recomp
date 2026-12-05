@@ -5,6 +5,19 @@ were committed.
 
 ## 2026-12-05
 
+### Added
+- RecompLauncher support (`recomplauncher.json`): install the port from RecompLauncher, pick your
+  `NPUB30051` folder (and optionally your Xbox 360 folder), and it decrypts `EBOOT.BIN` with
+  RPCS3, installs any missing build tools, builds the game on your PC and starts it. You no longer
+  decrypt `EBOOT.BIN` yourself: setting up uses the RPCS3 your game folder is installed in, an RPCS3
+  folder you pick, or downloads RPCS3 just for this. Updates rebuild by themselves without asking for
+  your copy again, and the game's settings show on its page in the launcher.
+- `BombermanUltraLive.bat`: the same setup in one command without the launcher
+  (`--prepare --game=<your NPUB30051 folder>`, optionally `--rpcs3=<folder>`, `--get-rpcs3` and
+  `--install-tools`), then plain `BombermanUltraLive.bat`
+  to play. It builds into `recompdata\` and keeps the game's output in `recompdata\logs\`. The
+  README's step-by-step setup still works as before.
+
 ### Changed
 - Computer players (`cpu_ai = smart`) play more like people:
   - They now and then back away from a player with much better power-ups, keeping about 5 tiles
