@@ -3,6 +3,30 @@
 Changes that matter to people building or playing the port, newest first, grouped by the date they
 were committed.
 
+## 2026-12-05
+
+### Changed
+- Computer players (`cpu_ai = smart`) play more like people:
+  - They now and then back away from a player with much better power-ups, keeping about 5 tiles
+    away for a few seconds (most often on Easy, least on Hard), and step away from anyone they've
+    been right next to for a while instead of staying clumped together.
+  - In a crowded fight they can only keep track of so many bombs close by (2 on Easy, 3 on Normal,
+    4 on Hard). The rest they lose sight of until they look again, so they can walk into a blast
+    they didn't expect.
+  - Backing off, they sometimes head into a corner or dead end anyway, and they can still trap
+    themselves with their own land mine. When that happens they try to get out over the mine.
+  - With few power-ups they go after more first. They never stand around with nothing to do: they
+    break blocks, explore, or wander, and in a tight space they wait in place instead of pacing.
+  - Carrying land mines, they lay them where others walk, keep their last bomb slot for a better
+    trap, and keep playing while their mines wait to be stepped on.
+
+### Fixed
+- The game no longer freezes while you drag its window around. The picture and controls keep
+  going during the move.
+- Computer players no longer stop dropping bombs when they still have a remote bomb out that they
+  can no longer set off (after being knocked out in Most Frags, or after picking up another bomb
+  type), or while one of their land mines waits to be stepped on.
+
 ## 2026-11-15
 
 ### Changed

@@ -12,6 +12,7 @@
 #include <thread>
 #include <utility>
 
+#include "hle/bot.h"
 #include "ppu/recomp.h"
 #include "profiles/profiles.h"
 #include "runtime/kernel.h"
@@ -33,6 +34,8 @@ void changed(const std::string& name, int delta) {
 	int live = g_live += delta;
 	if (live < 0) live = g_live = 0;
 	LOG_INFO("match lock: %s %s (%d match screens)", name.c_str(), delta > 0 ? "created" : "destroyed", live);
+	if (delta > 0 && (name.find("ResultsScreen") != std::string::npos || name.find("VictoryScreen") != std::string::npos))
+		bot::results_screen();
 	// debugging: MATCH_DUMP=1 logs the match config (0x28ab60) as each match starts
 	static const u64 dump = env_u64("MATCH_DUMP");
 	if (dump && delta > 0 && live == 1) {

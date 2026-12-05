@@ -472,8 +472,55 @@ void frame_image_ready() {
 	g_gpu_frame_new = true;
 }
 
+namespace {
+
+Uint64 g_last_draw = 0;
+Uint64 g_last_step = 0;   // ms, when step() last ran
+
+// One pass of the window loop after the events: input, the overlay, and a redraw when there is
+// something new. Returns whether it drew.
+bool step() {
+	g_last_step = SDL_GetTicks();
+	input::update();
+	overlay::update();
+	bool fresh;
+	{
+		std::lock_guard lock(g_frame_lock);
+		fresh = g_frame_new || g_gpu_frame_new;
+	}
+	// redraw on new frames, and now and then so resizes and expose events show up
+	Uint64 now = SDL_GetTicks();
+	// Debugging: VIDEO_NO_PRESENT=1 never shows frames, to measure speed past a display or driver cap
+	static const bool no_present = env_flag("VIDEO_NO_PRESENT");
+	if (no_present) fresh = false;
+	// the overlay animates on its own, so it redraws at ~60 Hz while shown
+	bool overlay_due = overlay::visible() && now - g_last_draw >= 16;
+	if (fresh || overlay_due || vk.need_recreate || now - g_last_draw > 250) {
+		draw();
+		g_last_draw = now;
+		return true;
+	}
+	return false;
+}
+
+// While the window is dragged or resized, Windows runs its own message loop inside
+// SDL_PollEvent until the mouse button is released, so run() stops: the picture froze and
+// controllers (and --input-script presses) went unread, although the game ran on. SDL keeps
+// sending SDL_EVENT_WINDOW_EXPOSED from a timer in that loop (~every 10 ms); this watch does
+// the loop's work from there.
+bool SDLCALL live_update(void*, SDL_Event* e) {
+	if (e->type == SDL_EVENT_WINDOW_EXPOSED && g_running && SDL_GetTicks() - g_last_step >= 4) {
+		static bool said = false;
+		if (!said) said = true, std::printf("[I] video: carrying on while the window is moved or resized\n");
+		step();
+	}
+	return true;
+}
+
+} // namespace
+
 void run(const std::function<void()>& on_close) {
-	Uint64 last_draw = 0;
+	SDL_AddEventWatch(live_update, nullptr);
 	while (g_running) {
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
@@ -496,27 +543,9 @@ void run(const std::function<void()>& on_close) {
 			default: break;
 			}
 		}
-		input::update();
-		overlay::update();
-		bool fresh;
-		{
-			std::lock_guard lock(g_frame_lock);
-			fresh = g_frame_new || g_gpu_frame_new;
-		}
-		// redraw on new frames, and now and then so resizes and expose events show up
-		Uint64 now = SDL_GetTicks();
-		// Debugging: VIDEO_NO_PRESENT=1 never shows frames, to measure speed past a display or driver cap
-		static const bool no_present = env_flag("VIDEO_NO_PRESENT");
-		if (no_present) fresh = false;
-		// the overlay animates on its own, so it redraws at ~60 Hz while shown
-		bool overlay_due = overlay::visible() && now - last_draw >= 16;
-		if (fresh || overlay_due || vk.need_recreate || now - last_draw > 250) {
-			draw();
-			last_draw = now;
-		} else {
-			SDL_Delay(1);
-		}
+		if (!step()) SDL_Delay(1);
 	}
+	SDL_RemoveEventWatch(live_update, nullptr);
 	if (vk.device) queue_idle();
 	overlay::shutdown();
 }

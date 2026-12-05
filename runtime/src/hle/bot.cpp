@@ -14,7 +14,7 @@
 //   lists (first node at +8 of the head, next node at node +8):
 //   +464 players alive: +20 / +28 x / z (tile = (v + 0x02000000) >> 26), +60 index;
 //        stats (human class): +68 speed, +70 bomb kind (1 power, 2 pass-through,
-//        3 dangerous, 4 remote, 13 land mine), +71 line bomb, +72 glove, +73 kick,
+//        3 dangerous, 4 remote, 5 land mine: item 13 gives it), +71 line bomb, +72 glove, +73 kick,
 //        +74 punch, +75 bombs, +76 fire
 //   +476 bombs: +20 / +28 position, +59 blast range, +60 owner << 4, +69 state (1 moving?);
 //        a bomb goes off ~155 ticks after it appears; a remote bomb (kind 4) when its
@@ -31,15 +31,18 @@
 // The slot's difficulty (Easy / Normal / Hard) sets how far it sees (the original CPU's
 // 6 / 11 / 17 tiles), how quickly it reacts and how much it goes after players, and the
 // mistakes a person makes (perceive()): it takes in another player's bomb only after a
-// reaction time, misjudges fuses a little, sometimes misses a chain reaction, picks where
-// to run loosely and now and then pauses. BOT_FLAWLESS=1 turns the mistakes off.
+// reaction time, misjudges fuses a little, sometimes misses a chain reaction, loses track
+// of bombs when too many are close by (2 / 3 / 4 at once), picks where to run loosely and
+// now and then pauses. BOT_FLAWLESS=1 turns the mistakes off; BOT_FOCUS=n sets how many
+// bombs close by every bot follows.
 //
 // Debugging: BOT_DUMP=<frame>[,step,count] writes bot_<frame>.txt with the grid and the
 // lists; BOT_SHOT=<tick>,<count>,<step> saves frames from a match tick on; BOT_ALL_POWERUPS=1 turns every power-up and power-down on outside matches (match
 // config +164, one word per item type); BOT_ARENA=n picks the arena; BOT_LOG=1 logs each bot's decisions;
-// BOT_GIVE=<type>[,type...] hands every bot those power-ups at the start (item types below).
+// BOT_GIVE=<type>[@player][,type...] hands every bot (or just that player's) those power-ups at the start (item types below).
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -148,8 +151,32 @@ struct Bot {
 	int freeze_max = 0;       // longest such freeze, ticks
 	int naive_until = 0, panic_until = 0;
 	int threats = 0;          // bombs whose reach it was in at its last decision
+	// wary of a much better-equipped player close by (see plan()): now and then it keeps its
+	// distance from them for a while instead of taking them on
+	float wary = 0;           // chance, when such a player comes within FEAR_RANGE
+	float fear_gap = 4;       // how much stronger (strength()) they must be
+	int wary_min = 90, wary_max = 180;   // how long it stays wary, ticks
+	int wary_until = 0, wary_of = -1, wary_check = 0;
+	bool fearful = false;     // this wary spell is of a stronger player (not just making space)
+	int stand_plans = 0;           // decisions in a row it chose to stay where it is
+	int boxed_plans = 0;           // decisions in a row it found itself shut in by a land mine
+	bool crossing_mine = false;    // its path goes over a land mine on purpose
+	float cornered = 0;            // chance that, backing off, it heads into a corner or dead end anyway
+	bool careless_retreat = false;   // this time it does (rolled when it starts backing off)
+	// personal space: after this long right next to another player it usually steps away from
+	// them for a moment (people spread out; bots used to clump and stay clumped)
+	float spacing = 0.6f;     // chance each time it has been close that long
+	int space_after = 90;     // ticks close before it minds
+	int close_ticks = 0, space_check = 0;
+	// attention: with many bombs close by it keeps track of only so many (the nearest, roughly)
+	// and loses the rest until it looks again, so a crowded fight overwhelms it (see perceive())
+	int focus = 3;            // bombs within focus_range it can follow at once
+	int focus_range = 5;      // tiles (walking distance as the crow flies, |dx| + |dz|)
+	float focus_jitter = 2;   // how loosely it judges which bombs are nearest, tiles
+	int attend_next = 0;      // tick it next chooses which bombs to follow
 	struct {
-		int escapes = 0, wrong_way = 0, froze = 0;
+		int escapes = 0, wrong_way = 0, froze = 0, kept_away = 0, spaced = 0, overwhelmed = 0;
+		int burnt = 0, burnt_lost = 0;   // caught by fire; of those, while it had lost track of a bomb
 	} stats;   // this round, for the console
 	int max_bombs = 99;       // bombs it keeps down at once, whatever it could
 	bool walks_over_bad = false;   // does not steer round skulls and power-downs (still round the wardrobe)
@@ -159,6 +186,7 @@ struct Bot {
 		int at;      // tick from which it knows of the bomb
 		int error;   // ticks its guess of the fuse is off by
 		bool chain_blind;
+		bool tracked = true;   // it is following this one now (attention, see perceive())
 	};
 	std::vector<Noticed> noticed;
 	int idle_until = 0;
@@ -179,6 +207,7 @@ struct Bot {
 	int reversed_votes = 0;
 	u16 last_dir = 0;
 	bool burnt = false;
+	int burnt_at = -1;       // the tile it was caught on (respawn modes: it is back once elsewhere)
 	bool escaping = false;
 	int stuck_ticks = 0;     // pressing a direction without moving
 	int blocked = -1, blocked_until = 0;
@@ -198,6 +227,10 @@ const bool g_log = [] {
 }();
 
 std::vector<u64> g_knockout_frames;   // BOT_DEATHCAM
+int g_close = 0, g_close_ticks = 0;   // ticks with two bots within ~1 tile, this match (log)
+// clumping (log): ticks with two bots within 2 tiles, how many of them in spells over 2 s, the
+// longest spell
+int g_near2 = 0, g_spell = 0, g_long = 0, g_longest = 0;
 
 // debugging: BOT_HOLD_REMOTES=<player> lays remote bombs and never sets them off, as a person
 // holding them might
@@ -402,8 +435,11 @@ void build_danger(World& w) {
 // --- planning ----------------------------------------------------------------------
 
 int g_blocked = -1;   // a tile the planning bot found it could not walk into
+bool g_over_mines = false;   // a search that may cross land mines (getting out of a box, see plan())
 
-bool walkable(const World& w, int i) { return w.tile[i] == OPEN && !w.bomb[i] && !w.mine[i] && i != g_blocked; }
+bool walkable(const World& w, int i) {
+	return w.tile[i] == OPEN && ((!w.bomb[i] && !w.mine[i]) || (g_over_mines && w.mine[i])) && i != g_blocked;
+}
 
 bool bad_item(int type) { return (type >= 14 && type <= 16) || (type >= 18 && type <= 23); }
 
@@ -518,6 +554,23 @@ float item_value(const Bot& b, int type) {
 	}
 }
 
+// How dangerous a player's kit is: fire and bombs, the bomb kind, and the extras.
+float strength(u32 o) {
+	float s = float(std::min<int>(ld8(o + 76), 8)) + 0.7f * float(std::min<int>(ld8(o + 75), 8));
+	switch (ld8(o + 70)) {
+	case 3: s += 4; break;                  // dangerous (5 x 5)
+	case 1: case 2: case 4: s += 2; break;  // power / pass-through / remote
+	case 5: s += 1; break;                  // land mine
+	}
+	s += (ld8(o + 73) ? 1.0f : 0.0f) + (ld8(o + 74) ? 1.0f : 0.0f) + (ld8(o + 72) ? 0.5f : 0.0f) +
+	     (ld8(o + 71) ? 1.5f : 0.0f);   // kick, punch, glove, line bomb
+	return s;
+}
+
+constexpr int FEAR_RANGE = 7;   // tiles: how close a stronger player must be to make it wary
+constexpr int KEEP_AWAY = 5;    // tiles: while wary it backs off whenever they are this close or closer
+constexpr u8 MINE_KIND = 5;     // player +70 with the land mine (item 13; seen in the bomb class log, was taken for 13)
+
 int own_bombs(const World& w, const Bot& b) {
 	int n = 0;
 	for (const BombInfo& m : w.bombs)
@@ -542,6 +595,7 @@ void plan(Bot& b, const World& w, const Player& me) {
 	Search s;
 	search(w, here, b.speed, margin, s, nullptr, {}, b.walks_over_bad ? Avoid::Wardrobe : Avoid::AllBad);
 	int keep = b.goal;
+	b.crossing_mine = false;
 	b.bomb_at_goal = false;
 	b.goal = -1;
 	b.path.clear();
@@ -670,6 +724,149 @@ void plan(Bot& b, const World& w, const Player& me) {
 	int best = -1;
 	bool best_bomb = false;
 
+	// Shut into a few tiles with a land mine on the edge (its own, planted carelessly, or
+	// someone else's): after a moment to take it in, it tries to get out over the mine rather
+	// than wait, as a person would (user, 2026-12-05). The mine goes off; that is the mistake.
+	{
+		int area = 0;
+		bool mine_edge = false;
+		for (int t = 0; t < N; t++) {
+			if (s.dist[t] < 0) continue;
+			area++;
+			for (int d : {1, -1, W, -W}) {
+				int n = t + d;
+				if (n >= 0 && n < N && (d == 1 || d == -1 ? n / W == t / W : true) && w.mine[n]) mine_edge = true;
+			}
+		}
+		b.boxed_plans = area <= 4 && mine_edge ? b.boxed_plans + 1 : 0;
+		if (b.boxed_plans >= 3) {
+			Search out;
+			g_over_mines = true;
+			search(w, here, b.speed, margin, out, nullptr, {}, Avoid::Nothing);
+			g_over_mines = false;
+			int exit = -1;
+			for (int t = 0; t < N; t++)
+				if (out.dist[t] > 0 && s.dist[t] < 0 && !w.mine[t] && safe_from(w.danger[t], float(out.dist[t]) / b.speed) &&
+				    (exit < 0 || out.dist[t] < out.dist[exit]))
+					exit = t;
+			// nothing open beyond it: it tries the mine itself all the same
+			for (int t = 0; t < N && exit < 0; t++)
+				if (out.dist[t] > 0 && w.mine[t]) exit = t;
+			if (exit >= 0) {
+				b.goal = exit;
+				b.path = path_to(out, exit);
+				b.boxed_plans = 0;
+				b.crossing_mine = true;
+				b.last_plan = std::format("at ({},{}) boxed in: out over a land mine -> ({},{})", me.tx, me.tz, exit % W, exit / W);
+				if (g_log) LOG_INFO("bot %u: %s", b.player, b.last_plan.c_str());
+				return;
+			}
+		}
+	}
+
+	// A much better-equipped player close by (more fire and bombs, a dangerous bomb...): now and
+	// then it is wary of them for a few seconds, as a person would be. It backs off when they
+	// come near, does not go after them, and keeps its other goals away from them. It rolls
+	// once per encounter, then not again for a while, so it is only now and then.
+	const Player* feared = nullptr;
+	bool fresh_fear = false;
+	if (w.tick < b.wary_until) {
+		for (const Player& p : w.players)
+			if (p.index == b.wary_of) feared = &p;
+		if (!feared) b.wary_until = 0;   // they are out
+	} else {
+		float mine = strength(b.obj), gap = 0;
+		for (const Player& p : w.players) {
+			if (p.index == int(b.player) || b.wary <= 0 || w.tick < b.wary_check) continue;
+			int d = std::abs(p.tx - me.tx) + std::abs(p.tz - me.tz);
+			float g = strength(p.obj) - mine;
+			if (d <= FEAR_RANGE && d <= b.awareness && g >= b.fear_gap && g > gap) gap = g, feared = &p;
+		}
+		if (!feared && b.spacing > 0 && b.close_ticks >= b.space_after && w.tick >= b.space_check) {
+			// too long right next to someone: step away from the nearest for a moment
+			int nd = 99;
+			for (const Player& p : w.players) {
+				int d = std::abs(p.tx - me.tx) + std::abs(p.tz - me.tz);
+				if (p.index != int(b.player) && d < nd) nd = d, feared = &p;
+			}
+			b.space_check = w.tick + 120;
+			if (feared && roll(b) < b.spacing) {
+				b.wary_until = w.tick + 50 + int(roll(b) * 70.0f);
+				b.wary_of = feared->index;
+				b.close_ticks = 0;
+				b.fearful = false;
+				b.stats.spaced++;
+				fresh_fear = true;
+				if (g_log) LOG_INFO("bot %u: too close to player %d, making space", b.player, feared->index);
+			} else {
+				feared = nullptr;
+			}
+		} else if (feared) {
+			b.wary_check = w.tick + 240;
+			if (roll(b) < b.wary) {
+				b.wary_until = w.tick + b.wary_min + int(roll(b) * float(b.wary_max - b.wary_min));
+				b.wary_check = b.wary_until + 240;
+				b.wary_of = feared->index;
+				b.fearful = true;
+				b.stats.kept_away++;
+				fresh_fear = true;
+				if (g_log)
+					LOG_INFO("bot %u: wary of player %d (strength %.1f vs %.1f) for %d ticks", b.player, feared->index,
+					         strength(feared->obj), mine, b.wary_until - w.tick);
+			} else {
+				feared = nullptr;
+			}
+		}
+	}
+	// a person backing off now and then picks a poor spot: a corner or dead end, where the
+	// next bomb traps them (for the whole of this back-off)
+	if (fresh_fear) b.careless_retreat = roll(b) < b.cornered;
+	auto from_feared = [&](int i) { return feared ? std::abs(i % W - feared->tx) + std::abs(i / W - feared->tz) : 99; };
+	// (making space only needs a step or three; a stronger player it keeps well away from, so
+	// that a person watching sees it back off: at 3 tiles it barely showed, user 2026-12-05)
+	if (feared && (fresh_fear || from_feared(here) <= (b.fearful ? KEEP_AWAY : 3))) {
+		// back off: a safe tile further from them, not in line with them, on a way that does
+		// not pass next to them
+		int away = -1;
+		float away_score = -1e9f;
+		for (int i = 0; i < N; i++) {
+			if (s.dist[i] < 1 || s.dist[i] > 10 || w.mine[i] || w.bomb[i] || !safe_from(w.danger[i], float(s.dist[i]) / b.speed))
+				continue;
+			int fd = from_feared(i);
+			if (fd <= from_feared(here)) continue;
+			bool passes = false;
+			for (int t = i; t >= 0 && t != here && !passes; t = s.parent[t]) passes = from_feared(t) <= 1;
+			if (passes) continue;
+			bool in_line = i % W == feared->tx || i / W == feared->tz;
+			// not into a corner or dead end, where the next bomb traps it
+			int exits = 0;
+			for (int d : {1, -1, W, -W})
+				if (i + d >= 0 && i + d < N && (d == 1 || d == -1 ? (i + d) / W == i / W : true) && walkable(w, i + d)) exits++;
+			float room = b.careless_retreat ? 0.0f : 0.6f * float(exits) - (exits <= 1 ? 2.0f : 0.0f);
+			float score = float(std::min(b.careless_retreat ? fd : std::min(fd, 6), 9)) - 0.2f * float(s.dist[i]) -
+			              (in_line ? 1.5f : 0.0f) - 2.0f * crowd(i) + room + 1.5f * jitter(b, i, w.tick);
+			if (score > away_score) away_score = score, away = i;
+		}
+		if (away >= 0) {
+			b.goal = away;
+			b.path = path_to(s, away);
+			b.last_plan = std::format("at ({},{}) keep away from player {} -> ({},{}){}", me.tx, me.tz, feared->index,
+			                          away % W, away / W, b.careless_retreat ? " (careless)" : "");
+			if (g_log) LOG_INFO("bot %u: %s", b.player, b.last_plan.c_str());
+			return;
+		}
+	}
+	// while wary, goals near them are much less appealing
+	auto fear_factor = [&](int i) { return from_feared(i) < 4 ? 0.3f : 1.0f; };
+	// few power-ups yet: getting more comes first, as for a person (user, 2026-12-05). Hunger
+	// 1 at up to 3 bombs + fire together, 0 from 7: power-ups count up to 2x and blocks (which
+	// hide them) up to 1.5x. Attacking a player in reach stays as it is: cutting it too
+	// (0.4x) left Normal bots circling a player right next to them without bombing.
+	int kit = std::min<int>(ld8(b.obj + 75), 8) + std::min<int>(ld8(b.obj + 76), 8);
+	float hunger = std::clamp(float(7 - kit) / 4.0f, 0.0f, 1.0f);
+	float aggression = b.aggression;
+	float best_hits = 0;
+
 	// power-ups
 	for (int i = 0; i < N; i++) {
 		if (s.dist[i] < 0 || !w.item_type[i] || !in_view(i) || !safe_from(w.danger[i], float(s.dist[i]) / b.speed))
@@ -678,7 +875,7 @@ void plan(Bot& b, const World& w, const Player& me) {
 		if (v <= 0) continue;
 		float score = v * b.item_greed * (1.0f + b.noise * (jitter(b, i, w.tick) - 0.5f)) /
 		              (1.0f + float(s.dist[i]) * b.item_falloff);
-		score /= 1.0f + crowd(i);
+		score *= (1.0f + hunger) / (1.0f + crowd(i));
 		if (claimed(i)) score *= 0.4f;
 		for (const Player& p : w.players)   // someone else gets there first
 			if (p.index != int(b.player) && std::abs(p.tx - i % W) + std::abs(p.tz - i / W) + 1 < s.dist[i]) {
@@ -686,6 +883,7 @@ void plan(Bot& b, const World& w, const Player& me) {
 				break;
 			}
 		if (i == keep) score *= 1.3f;   // stick with the current goal unless clearly beaten
+		score *= fear_factor(i);
 		if (score > best_score) best_score = score, best = i, best_bomb = false;
 	}
 
@@ -694,12 +892,18 @@ void plan(Bot& b, const World& w, const Player& me) {
 	int range = std::max(1, int(ld8(b.obj + 76)));
 	u8 kind = ld8(b.obj + 70);
 	// with remote bombs, one waiting at a time: one left lying about goes off when some other
-	// blast reaches it, with whatever it has placed since
+	// blast reaches it, with whatever it has placed since. Not its land mines (also no fuse):
+	// those wait for someone to step on them, and it waited with them, never bombing again
+	// (seen 2026-12-05, Normal, a minute and a half)
 	bool waiting = false;
-	for (const BombInfo& m : w.bombs) waiting |= m.owner == int(b.player) && m.fuse >= NEVER;
+	for (const BombInfo& m : w.bombs) waiting |= m.owner == int(b.player) && m.fuse >= NEVER && !w.mine[idx(m.x, m.z)];
 	if (int(b.player) == g_hold_remotes) waiting = false;
 	bool careless = roll(b) < b.careless;   // this time it does not look for a way out
-	if (own_bombs(w, b) < capacity && w.tick - b.last_bomb_tick > 20 && ld8(b.obj + 368) != 3 && !waiting) {
+	int spots_tried = 0, spots_valued = 0, spots_out = 0;   // (log: why it does not bomb)
+	static const bool force_mine_careless = env_u64("BOT_MINE_CARELESS") == 1;   // debugging
+	bool mine_careless = force_mine_careless || roll(b) < b.cornered;
+	bool can_bomb = own_bombs(w, b) < capacity && w.tick - b.last_bomb_tick > 20 && ld8(b.obj + 368) != 3 && !waiting;
+	if (can_bomb) {
 		std::vector<int> reach;
 		Search esc;
 		for (int i = 0; i < N; i++) {
@@ -712,13 +916,46 @@ void plan(Bot& b, const World& w, const Player& me) {
 			for (int t : reach) {
 				if (w.tile[t] == SOFT && w.danger[t].empty()) blocks++;   // not already doomed
 				if (w.item_type[t] && !bad_item(w.item_type[t])) goods++;
-				for (const Player& p : w.players)
-					if (p.index != int(b.player) && was_at(p, w.tick - b.aim_lag) == t && in_view(t)) hits += 1;   // where it saw them
+				for (const Player& p : w.players)   // where it saw them (not the one it is wary of)
+					if (p.index != int(b.player) && (!feared || p.index != feared->index) && was_at(p, w.tick - b.aim_lag) == t &&
+					    in_view(t))
+						hits += 1;
 			}
-			if (kind == 13) blocks = 0;   // a land mine breaks nothing until someone steps on it
-			float value = float(blocks) * 3.0f / (1.0f + crowd(i)) * (claimed(i) ? 0.4f : 1.0f) +
-			              hits * 14.0f * b.aggression - float(goods) * 4.0f;
+			float value = float(blocks) * 3.0f * (1.0f + 0.5f * hunger) / (1.0f + crowd(i)) * (claimed(i) ? 0.4f : 1.0f) +
+			              hits * 14.0f * aggression - float(goods) * 4.0f;
+			if (kind == MINE_KIND) {
+				// A land mine breaks nothing and goes off only when stepped on: a trap. A person lays
+				// it where others walk (a tile someone crossed in the last second), next to a
+				// power-up, or in a narrow way, not where its blast would reach anyone now.
+				bool trail = false;
+				for (const Player& p : w.players)
+					for (int k = 0; k < TRAIL && !trail && p.index != int(b.player); k++) {
+						const Trail& t = g_trail[p.index & 7][k];
+						trail = t.tile == i && t.tick > w.tick - TRAIL && t.tick <= w.tick;
+					}
+				int open = 0;
+				bool by_item = false;
+				for (int d : {1, -1, W, -W}) {
+					int n = i + d;
+					if (n < 0 || n >= N || ((d == 1 || d == -1) && n / W != i / W)) continue;
+					open += w.tile[n] == OPEN;
+					by_item |= w.item_type[n] && !bad_item(w.item_type[n]);
+				}
+				bool corridor = open == 2 && ((i % W > 0 && i % W < W - 1 && w.tile[i - 1] == OPEN && w.tile[i + 1] == OPEN) ||
+				                              (i / W > 0 && i / W < H - 1 && w.tile[i - W] == OPEN && w.tile[i + W] == OPEN));
+				value = trail || by_item ? ((trail ? 5.0f : 0.0f) + (by_item ? 3.0f : 0.0f) + (corridor ? 1.5f : 0.0f)) *
+				                               (0.5f + aggression) / (1.0f + crowd(i))
+				                         : 0.0f;
+				hits = trail ? 1.0f : 0.0f;
+				// its last free slot it keeps for a better trap: next to a power-up on a way someone
+				// just walked (every bomb it lays is a mine, and few are stepped on, so it would
+				// otherwise sit with all of them down; user 2026-12-05). Not "a narrow way": most
+				// open tiles between the pillars are one, so nearly every spot passed.
+				if (capacity >= 2 && own_bombs(w, b) >= capacity - 1 && !(trail && by_item)) value = 0;
+			}
+			spots_tried++;
 			if (value <= 0) continue;
+			spots_valued++;
 			float arrive = float(s.dist[i]) / b.speed;
 			// from the bomb's tile (which it cannot walk back onto) to a tile clear of it
 			Window win = kind == 4 ? Window{60, NEVER} : Window{FUSE, FUSE + FLAME};
@@ -729,9 +966,19 @@ void plan(Bot& b, const World& w, const Player& me) {
 				    safe_from(w.danger[t], arrive + float(esc.dist[t]) / b.speed))
 					out = true;
 			if (!out && !careless) continue;
+			spots_out++;
+			// a land mine stays until someone steps on it, a wall to the bot: it checks it is not
+			// shutting itself into a dead end, but now and then (the careless back-off's chance)
+			// does not, as a person might; then it tries to get out over the mine (see plan())
+			if (kind == MINE_KIND && !mine_careless) {
+				int area = 0;
+				for (int t = 0; t < N; t++) area += esc.dist[t] > 0;
+				if (area < 8) continue;
+			}
 			float score = value * (1.0f + b.noise * (jitter(b, i, w.tick) - 0.5f)) / (1.0f + float(s.dist[i]) * 0.35f);
 			if (i == keep) score *= 1.3f;
-			if (score > best_score) best_score = score, best = i, best_bomb = true;
+			score *= fear_factor(i);
+			if (score > best_score) best_score = score, best = i, best_bomb = true, best_hits = hits;
 		}
 	}
 
@@ -747,13 +994,75 @@ void plan(Bot& b, const World& w, const Player& me) {
 		if (room() <= 8) search(w, here, b.speed, margin, s, nullptr, {}, Avoid::Nothing);
 	}
 
+	// nothing worth doing in view: go where blocks are left, as a person heads for the rest of
+	// the arena. Before this a bot with no block within its sight (Easy sees 6 tiles) only
+	// closed in on a player, and with them far off it drifted back and forth without bombing
+	// (user report: the winner idled for 30 s). The more aggressive it is, the more often it
+	// goes after a player instead.
+	// Confined (only a few tiles it can walk to, e.g. waiting for blasts to open the way): it
+	// stands still and waits, as a person would. Before this it paced between two tiles next to
+	// the same blocks (user report). It still bombs or takes a power-up when one is worth it.
+	if (best < 0 && room() <= 5 && !in_remote_reach) {
+		// not on a tile that will burn (its own bomb just placed): to the pocket's safe tile
+		// first, and wait there (seen: it waited on its own bomb until the fuse was short)
+		if (!safe_from(w.danger[here], 0) || (b.overlap >= 0 && !safe_from(w.danger[b.overlap], 0))) return escape();
+		b.goal = here;
+		b.path.clear();
+		b.last_plan = std::format("at ({},{}) confined ({} tiles): waiting", me.tx, me.tz, room());
+		if (g_log) LOG_INFO("bot %u: %s", b.player, b.last_plan.c_str());
+		return;
+	}
+
+	// Not with land mines: they break no blocks, so it only went to and fro between blocks it
+	// would never bomb (user: "massive regression"); it goes after players instead.
+	bool explored = false;
+	if (best < 0 && kind != MINE_KIND && jitter(b, 2000, w.tick) >= aggression * 0.8f) {
+		float bd = 1e9f;
+		static const int D4[4] = {1, -1, W, -W};
+		for (int i = 0; i < N; i++) {
+			if (s.dist[i] < 1 || w.mine[i] || w.bomb[i] || !safe_from(w.danger[i], float(s.dist[i]) / b.speed)) continue;
+			int blocks = 0;
+			for (int d : D4) {
+				int n = i + d;
+				if (n >= 0 && n < N && (d == 1 || d == -1 ? n / W == i / W : true) && w.tile[n] == SOFT && w.danger[n].empty())
+					blocks++;
+			}
+			if (!blocks) continue;
+			// (sticks with the block it was heading for unless another is clearly better)
+			float dd = float(s.dist[i]) - 1.5f * float(blocks) + 2.5f * crowd(i) + (claimed(i) ? 3.0f : 0.0f) +
+			           3.0f * jitter(b, i, w.tick) + (from_feared(i) < 4 ? 8.0f : 0.0f) - (i == keep ? 2.5f : 0.0f);
+			if (dd < bd) bd = dd, best = i;
+		}
+		explored = best >= 0;
+		// its bombs all down (or cursed): a block a few tiles off is no use yet, and going there
+		// and on to the next one is pacing (user report). It waits for them, on a safe tile.
+		if (explored && !can_bomb && s.dist[best] <= 3 && safe_from(w.danger[here], 0) &&
+		    (b.overlap < 0 || safe_from(w.danger[b.overlap], 0)) && !in_remote_reach) {
+			b.goal = here;
+			b.path.clear();
+			b.last_plan = std::format("at ({},{}) waiting for its bombs", me.tx, me.tz);
+			if (g_log) LOG_INFO("bot %u: %s", b.player, b.last_plan.c_str());
+			return;
+		}
+	}
+
 	// nothing worth doing nearby: a few tiles from one of the nearest players (not on top
-	// of them, and not all bots after the same one)
-	if (best < 0 && b.aggression > 0.2f) {
+	// of them, and not all bots after the same one); after standing still there for a few
+	// decisions it wanders instead (below)
+	if (best < 0 && g_log) {
+		int nearest = 99;
+		for (const Player& p : w.players)
+			if (p.index != int(b.player)) nearest = std::min(nearest, std::abs(p.tx - me.tx) + std::abs(p.tz - me.tz));
+		LOG_INFO("bot %u: no bomb spot: bombs down %d of %d, curse %u, remote waiting %d, since last bomb %d; spots %d, "
+		         "worth it %d, with a way out %d; nearest player %d, fire %d",
+		         b.player, own_bombs(w, b), capacity, ld8(b.obj + 368), int(waiting), w.tick - b.last_bomb_tick, spots_tried,
+		         spots_valued, spots_out, nearest, range);
+	}
+	if (best < 0 && b.aggression > 0.2f && b.stand_plans < 3) {
 		int target = -1;
 		float d = 1e9f;
 		for (const Player& p : w.players) {
-			if (p.index == int(b.player)) continue;
+			if (p.index == int(b.player) || (feared && p.index == feared->index)) continue;
 			float dd = float(std::abs(p.tx - me.tx) + std::abs(p.tz - me.tz)) + 6.0f * jitter(b, 1000 + p.index, w.tick);
 			if (dd < d) d = dd, target = idx(p.tx, p.tz);
 		}
@@ -761,12 +1070,35 @@ void plan(Bot& b, const World& w, const Player& me) {
 			int tx = target % W, tz = target / W;
 			float nd = 1e9f;
 			for (int i = 0; i < N; i++) {
-				if (s.dist[i] < 0 || w.mine[i] || w.bomb[i] || !safe_from(w.danger[i], float(s.dist[i]) / b.speed)) continue;
-				float dd = float(std::abs(std::abs(i % W - tx) + std::abs(i / W - tz) - 3)) + 0.05f * float(s.dist[i]) +
-				           crowd(i) + jitter(b, i, w.tick);
+				if (s.dist[i] < 0 || w.mine[i] || w.bomb[i] || from_feared(i) < 4 ||
+				    !safe_from(w.danger[i], float(s.dist[i]) / b.speed))
+					continue;
+				// near them, but not in a huddle with anyone (crowd() weighs heavily: bots that all
+				// close in on each other clumped and stayed that way)
+				// and preferably in line with them, nothing in between: where a bomb run starts
+				int ix = i % W, iz = i / W;
+				bool line = (ix == tx) != (iz == tz);
+				for (int x = std::min(ix, tx) + 1; line && ix != tx && x < std::max(ix, tx); x++) line = w.tile[idx(x, iz)] == OPEN;
+				for (int z = std::min(iz, tz) + 1; line && iz != tz && z < std::max(iz, tz); z++) line = w.tile[idx(ix, z)] == OPEN;
+				float dd = float(std::abs(std::abs(ix - tx) + std::abs(iz - tz) - 3)) + 0.05f * float(s.dist[i]) +
+				           2.5f * crowd(i) + jitter(b, i, w.tick) - (line ? 1.5f : 0.0f) - (i == keep ? 1.0f : 0.0f);
 				if (dd < nd) nd = dd, best = i;
 			}
 		}
+	}
+	// never nothing to do (user, 2026-12-05): wander a few tiles to look for blocks, power-ups
+	// or players
+	bool wandered = false;
+	if (best < 0) {
+		float wd = -1e9f;
+		for (int i = 0; i < N; i++) {
+			if (s.dist[i] < 3 || s.dist[i] > 8 || w.mine[i] || w.bomb[i] || from_feared(i) < 4 ||
+			    !safe_from(w.danger[i], float(s.dist[i]) / b.speed))
+				continue;
+			float v = 3.0f * jitter(b, i, w.tick) - 1.5f * crowd(i);
+			if (v > wd) wd = v, best = i;
+		}
+		wandered = best >= 0;
 	}
 	if (best < 0) {
 		if (in_remote_reach) escape();   // nothing to go to: out of the reach, then
@@ -775,9 +1107,25 @@ void plan(Bot& b, const World& w, const Player& me) {
 	b.goal = best;
 	b.bomb_at_goal = best_bomb;
 	b.path = path_to(s, best);
-	b.last_plan = std::format("at ({},{}) goal ({},{}){}{} score {:.1f}", me.tx, me.tz, best % W, best / W,
-	                          best_bomb ? " bomb" : "", w.item_type[best] ? " item" : "", best_score);
+	b.stand_plans = best == here && !best_bomb ? b.stand_plans + 1 : 0;
+	b.last_plan = std::format("at ({},{}) goal ({},{}){}{}{}{}{} score {:.1f}{}", me.tx, me.tz, best % W, best / W,
+	                          best_bomb ? " bomb" : "", best_bomb && best_hits > 0 ? " at player" : "",
+	                          w.item_type[best] ? " item" : "", explored ? " explore" : "",
+	                          wandered ? " wander" : "", best_score,
+	                          hunger > 0 ? std::format(" hunger {:.2f}", hunger) : std::string());
 	if (g_log) LOG_INFO("bot %u: %s", b.player, b.last_plan.c_str());
+	if (g_log && best == here && !best_bomb) {   // standing still: what boxes it in
+		std::string around;
+		for (int d : {1, -1, W, -W}) {
+			int n = here + d;
+			if (n < 0 || n >= N) continue;
+			around += std::format(" ({},{}){}{}{}{}{}", n % W, n / W, w.tile[n] == SOFT ? " block" : w.tile[n] == SOLID ? " wall" : " open",
+			                      w.bomb[n] ? " bomb" : "", w.mine[n] ? " mine" : "",
+			                      w.item_type[n] ? std::format(" item {}", w.item_type[n]) : std::string(),
+			                      w.danger[n].empty() ? "" : " danger");
+		}
+		LOG_INFO("bot %u: standing: can reach %d tiles; blocked tile %d; around:%s", b.player, room(), g_blocked, around.c_str());
+	}
 }
 
 // --- acting ------------------------------------------------------------------------
@@ -813,8 +1161,11 @@ void steer(Bot& b, const Player& me) {
 // How it fared against other players' bombs this round (always in the console, to judge
 // the difficulty by)
 void log_stats(const Bot& b, const char* when) {
-	LOG_INFO("bot %u (menu slot %u) %s: %d escapes from others' bombs, %d ran the wrong way, %d froze", b.player,
-	         b.difficulty, when, b.stats.escapes, b.stats.wrong_way, b.stats.froze);
+	LOG_INFO("bot %u (menu slot %u) %s: %d escapes from others' bombs, %d ran the wrong way, %d froze, "
+	         "%d kept away from a stronger player, %d made space, %d times overwhelmed by bombs; "
+	         "caught by fire %d times, %d of them having lost track of a bomb",
+	         b.player, b.difficulty, when, b.stats.escapes, b.stats.wrong_way, b.stats.froze, b.stats.kept_away,
+	         b.stats.spaced, b.stats.overwhelmed, b.stats.burnt, b.stats.burnt_lost);
 }
 
 void think(Bot& b, const World& w) {
@@ -870,20 +1221,31 @@ void think(Bot& b, const World& w) {
 	          : std::fabs(oz) > 0.3f ? idx(me->tx, me->tz + (oz > 0 ? 1 : -1)) : -1;
 	// skull curses (+368, until tick +364): reversed directions show as moving away from
 	// the pressed direction; curse 3 stops bombs
-	if ((w.flame[here] || (b.overlap >= 0 && w.flame[b.overlap])) && !b.burnt) {
+	bool in_fire = w.flame[here] || (b.overlap >= 0 && w.flame[b.overlap]);
+	if (in_fire && !b.burnt) {
 		b.burnt = true;
+		b.stats.burnt++;
 		std::string bombs;
 		for (const BombInfo& m : w.bombs)
 			if (std::abs(m.x - me->tx) + std::abs(m.z - me->tz) <= 8)
 				bombs += std::format(" ({},{}) r{} p{} in {}", m.x, m.z, m.range, m.owner, m.at);
-		LOG_INFO("bot %u: caught by fire at [%.2f,%.2f] tick %d; was: %s; danger was %s; bombs:%s", b.player, me->x,
-		         me->z, w.tick, b.last_plan.c_str(), b.last_danger.c_str(), bombs.c_str());
+		int lost = int(std::count_if(b.noticed.begin(), b.noticed.end(), [](const Bot::Noticed& n) { return !n.tracked; }));
+		if (lost) b.stats.burnt_lost++;
+		LOG_INFO("bot %u: caught by fire at [%.2f,%.2f] tick %d; was: %s; danger was %s; bombs:%s; lost track of %d", b.player,
+		         me->x, me->z, w.tick, b.last_plan.c_str(), b.last_danger.c_str(), bombs.c_str(), lost);
 		g_knockout_frames.push_back(rsx::frames());
 	}
+	if (in_fire && b.burnt && b.burnt_at < 0) b.burnt_at = here;
+	if (!in_fire && b.burnt && b.burnt_at >= 0 && here != b.burnt_at) b.burnt = false, b.burnt_at = -1;   // respawned elsewhere (Most Frags)
 	b.last_danger.clear();
 	for (int t : {here, b.overlap})
 		if (t >= 0)
 			for (const Window& win : w.danger[t]) b.last_danger += std::format("[{},{}]", win.from, win.to);
+	// how long another player has been right next to it (personal space, see plan())
+	bool close = false;
+	for (const Player& p : w.players)
+		close |= p.obj != b.obj && std::fabs(p.x - me->x) + std::fabs(p.z - me->z) < 2.2f;
+	b.close_ticks = close ? b.close_ticks + 1 : 0;
 	bool cursed = ld8(b.obj + 368) != 0;
 	if (!cursed) b.reversed = false, b.reversed_votes = 0;
 	g_me = int(b.player);
@@ -913,7 +1275,7 @@ void think(Bot& b, const World& w) {
 		b.stuck_ticks = 0;
 	}
 	// (running the wrong way: it keeps on until it would notice)
-	bool committed = w.tick < b.naive_until;
+	bool committed = w.tick < b.naive_until || (b.crossing_mine && !b.path.empty());   // or crossing a land mine
 	bool goal_burns = b.goal >= 0 && !safe_from(w.danger[b.goal], 0) && !committed;
 	// fire coming (or standing in a remote bomb's reach with nowhere it means to go)
 	bool here_burns = false;
@@ -921,7 +1283,8 @@ void think(Bot& b, const World& w) {
 		if (t >= 0)
 			here_burns |= imminent(w.danger[t], 2.0f / b.speed + 10.0f, b.path.empty());
 	// a bomb now lies on the next tile of its way
-	bool way_shut = !b.path.empty() && b.path.front() != here && !walkable(w, b.path.front());
+	bool way_shut = !b.path.empty() && b.path.front() != here && !walkable(w, b.path.front()) &&
+	                !(b.crossing_mine && w.mine[b.path.front()]);
 	if ((w.tick >= b.next_think && !committed) || goal_burns || way_shut || (here_burns && (!b.escaping || b.path.empty()) && !committed) ||
 	    (b.path.empty() && b.goal != here)) {
 		plan(b, w, *me);
@@ -1029,10 +1392,45 @@ void perceive(Bot& b, World& w) {
 			it = b.noticed.end() - 1;
 		}
 		if (w.tick < it->at) continue;   // not seen yet (its tile still blocks the way)
+		// its own remote bomb that it can no longer set off (it was knocked out and came back
+		// without the remote, Most Frags): nobody's, like a mine, which any blast sets off. It
+		// used to wait on it for good ("waiting for its bombs"; seen 2026-12-05, Easy, a minute).
+		if (m.owner == int(b.player) && m.fuse >= NEVER && !w.mine[idx(m.x, m.z)] && me && ld8(me->obj + 70) != 4)
+			m.owner = -1;
 		if (m.fuse < NEVER) m.fuse = std::max(0, m.fuse + it->error);
 		m.at = m.fuse;
 		m.chain_blind = it->chain_blind;
 		kept.push_back(m);
+	}
+	// Attention. Close by, it can follow only `focus` bombs at once. Each time it looks again
+	// (once per decision) it picks the ones that seem nearest (judged loosely, its own first:
+	// it knows where it put them) and loses the others until the next look: their tiles still
+	// block the way, but it no longer expects their blasts or the chains they set off. Bombs
+	// farther away do not crowd it. A new bomb catches its eye, so it is followed until then.
+	if (me) {
+		auto near = [&](const BombInfo& m) { return std::abs(m.x - me->tx) + std::abs(m.z - me->tz) <= b.focus_range; };
+		auto noticed = [&](const BombInfo& m) {
+			return std::find_if(b.noticed.begin(), b.noticed.end(), [&](const Bot::Noticed& n) { return n.obj == m.obj; });
+		};
+		if (w.tick >= b.attend_next) {
+			b.attend_next = w.tick + b.reaction;
+			std::vector<std::pair<float, Bot::Noticed*>> close;
+			for (const BombInfo& m : kept)
+				if (near(m)) {
+					float d = float(std::abs(m.x - me->tx) + std::abs(m.z - me->tz));
+					if (m.owner == int(b.player)) d = -1;
+					else d += roll(b) * b.focus_jitter;
+					close.push_back({d, &*noticed(m)});
+				}
+			std::sort(close.begin(), close.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
+			for (size_t i = 0; i < close.size(); i++) close[i].second->tracked = int(i) < b.focus;
+			if (int(close.size()) > b.focus) {
+				b.stats.overwhelmed++;
+				if (g_log)
+					LOG_INFO("bot %u: overwhelmed: %zu bombs close by, follows %d", b.player, close.size(), b.focus);
+			}
+		}
+		std::erase_if(kept, [&](const BombInfo& m) { return near(m) && !noticed(m)->tracked; });
 	}
 	w.bombs = std::move(kept);
 }
@@ -1139,6 +1537,8 @@ void debug_tick() {
 		for (u32 i = 0; i < 25; i++) st32(MATCH_CONFIG + 164 + i * 4, 1);
 	static const char* arena = std::getenv("BOT_ARENA");   // debugging: the arena (match config +0)
 	if (arena && !profiles::in_match()) st32(MATCH_CONFIG, u32(std::atoi(arena)));
+	static const char* mode = std::getenv("BOT_MODE");   // debugging: the game mode (match config +16; 5 Friendly Fire)
+	if (mode && !profiles::in_match()) st32(MATCH_CONFIG + 16, u32(std::atoi(mode)));
 	if (!first) return;
 	u64 frame = rsx::frames() + 1;
 	if (frame == last || frame < first || (frame - first) % step || frame >= first + step * count) return;
@@ -1157,6 +1557,20 @@ bool pad(u32 port, input::PadState& out) {
 	return false;
 }
 
+void results_screen() {
+	static const u64 exit_at = env_u64("TEST_EXIT_AT_RESULTS");
+	static u64 seen = 0;
+	if (!exit_at || ++seen < exit_at) return;
+	for (const Bot& b : g_bots)
+		if (b.active && b.last_x >= 0) log_stats(b, "round over");
+	if (g_close_ticks)
+		LOG_INFO("bot: match over: bots close together %d of %d ticks; within 2 tiles %d, %d of them in spells over 2 s, longest %d",
+		         g_close, g_close_ticks, g_near2, g_long, g_longest);
+	LOG_INFO("test: results screen %llu, exiting (TEST_EXIT_AT_RESULTS)", (unsigned long long)seen);
+	std::fflush(nullptr);
+	std::_Exit(0);
+}
+
 // Game main thread, once per pad read (several times a frame).
 void game_thread_tick() {
 	debug_tick();
@@ -1165,6 +1579,11 @@ void game_thread_tick() {
 	for (Bot& b : g_bots) {
 		if (b.active && (b.game != game || !profiles::in_match())) {
 			LOG_INFO("bot: player %u (port %u) ends; %d quick direction flips, %d in a remote bomb's reach", b.player, b.port, b.flips, b.remote_flips);
+			if (g_log && g_close_ticks) {
+				LOG_INFO("bot: match over: bots close together %d of %d ticks (%.0f%%)", g_close, g_close_ticks,
+				         100.0 * g_close / g_close_ticks);
+				g_close = g_close_ticks = g_near2 = g_spell = g_long = g_longest = 0;
+			}
 			if (b.last_x >= 0) log_stats(b, "round over");
 			b.active = false;
 		}
@@ -1184,7 +1603,8 @@ void game_thread_tick() {
 			think(b, seen);
 		}
 	if (g_log) {   // how often bots are on top of or next to each other
-		static int close = 0, ticks = 0;
+		int& close = g_close;
+		int& ticks = g_close_ticks;
 		bool near = false;
 		for (const Player& p : w.players)
 			for (const Player& q : w.players)
@@ -1196,7 +1616,24 @@ void game_thread_tick() {
 					near = true;
 				}
 		close += near, ticks++;
-		if (w.tick % 1800 == 0) LOG_INFO("bot: bots close together %d of %d ticks; %d quick flips in remote reach", close, ticks, g_remote_flips);
+		bool near2 = false;
+		for (const Player& p : w.players)
+			for (const Player& q : w.players)
+				near2 |= p.index < q.index && g_bots[p.index & 7].active && g_bots[q.index & 7].active &&
+				         std::abs(p.x - q.x) + std::abs(p.z - q.z) < 2.2f;
+		g_near2 += near2;
+		if (near2) {
+			g_spell++;
+			g_longest = std::max(g_longest, g_spell);
+			if (g_spell == 120) g_long += 120;
+			else if (g_spell > 120) g_long++;
+		} else {
+			g_spell = 0;
+		}
+		if (w.tick % 600 == 0)
+			LOG_INFO("bot: bots close together %d of %d ticks; within 2 tiles %d, %d of them in spells over 2 s, "
+			         "longest %d; %d quick flips in remote reach",
+			         close, ticks, g_near2, g_long, g_longest, g_remote_flips);
 	}
 }
 
@@ -1227,7 +1664,9 @@ void hook_cpu_player(PPUContext& ctx, PPUFunc original) {
 	b.port = port;
 	b.player = player;
 	b.difficulty = difficulty;
-	b.rng = (0x9E3779B9u * (player + 1)) ^ u32(rsx::frames());
+	// the frame count alone gave identical matches in scripted runs; the clock varies it
+	b.rng = (0x9E3779B9u * (player + 1)) ^ u32(rsx::frames()) ^
+	        u32(std::chrono::steady_clock::now().time_since_epoch().count() * 0x2545F491u);
 	b.pad.connected = true;
 	if (const char* e = std::getenv("BOT_DIFFICULTY")) difficulty = u32(std::atoi(e));   // debugging
 	// Easy / Normal / Hard (slot difficulty 0-1 / 2 / 3), far apart so each level plays
@@ -1240,26 +1679,38 @@ void hook_cpu_player(PPUContext& ctx, PPUFunc original) {
 		b.escape_jitter = 8, b.careless = 0.06f, b.hesitate = 0.3f, b.pause_max = 40;
 		b.max_bombs = 1, b.walks_over_bad = true, b.item_greed = 0.3f, b.item_falloff = 0.6f, b.aim_lag = 42;
 		b.naive_escape = 0.6f, b.panic = 0.4f, b.freeze_max = 40;
+		b.wary = 0.6f, b.fear_gap = 3, b.wary_min = 240, b.wary_max = 480;
+		b.spacing = 0.5f, b.space_after = 120, b.cornered = 0.4f;
+		b.focus = 2, b.focus_jitter = 3;
 	} else if (difficulty == 2) {
 		b.awareness = 11, b.reaction = 20, b.aggression = 0.4f, b.noise = 0.3f;
 		b.margin = 5, b.notice_min = 30, b.notice_max = 48, b.distracted = 45, b.fuse_error = 30, b.chain_miss = 0.5f;
 		b.escape_jitter = 4, b.careless = 0.015f, b.hesitate = 0.12f, b.pause_max = 24;
 		b.max_bombs = 3, b.item_greed = 0.45f, b.item_falloff = 0.35f, b.aim_lag = 24;
 		b.naive_escape = 0.4f, b.panic = 0.25f, b.freeze_max = 30;
+		b.wary = 0.5f, b.fear_gap = 4, b.wary_min = 240, b.wary_max = 420;
+		b.spacing = 0.6f, b.space_after = 90, b.cornered = 0.2f;
+		b.focus = 3, b.focus_jitter = 2;
 	} else {
 		b.awareness = 17, b.reaction = 10, b.aggression = 1.0f, b.noise = 0.1f;
 		b.margin = 8, b.notice_min = 12, b.notice_max = 18, b.distracted = 18, b.fuse_error = 8, b.chain_miss = 0.1f;
 		b.escape_jitter = 2, b.careless = 0, b.hesitate = 0.03f, b.pause_max = 14, b.aim_lag = 6;
 		b.naive_escape = 0.05f;
+		b.wary = 0.25f, b.fear_gap = 5, b.wary_min = 150, b.wary_max = 300;
+		b.spacing = 0.6f, b.space_after = 60, b.cornered = 0.05f;
+		b.focus = 4, b.focus_jitter = 1;
 	}
 	b.dice = b.rng | 1;
+	if (std::getenv("BOT_NO_SPACING") && *std::getenv("BOT_NO_SPACING") == '1') b.spacing = 0;   // debugging: A/B
+	if (const char* e = std::getenv("BOT_FOCUS")) b.focus = std::atoi(e);   // debugging: A/B (99: follows every bomb)
 	if (std::getenv("BOT_FLAWLESS") && *std::getenv("BOT_FLAWLESS") == '1') {
 		// debugging: the bots before preview 4 (see every bomb at once, exactly)
 		b.reaction = difficulty <= 1 ? 20 : difficulty == 2 ? 10 : 4;
 		b.margin = 6 + b.reaction / 2, b.notice_min = b.notice_max = b.distracted = 0, b.fuse_error = 0;
 		b.chain_miss = 0, b.escape_jitter = 1.2f, b.careless = b.hesitate = 0;
 		b.max_bombs = 99, b.walks_over_bad = false, b.item_greed = 1, b.item_falloff = 0.2f, b.aim_lag = 0;
-		b.naive_escape = b.panic = 0;
+		b.naive_escape = b.panic = b.wary = b.spacing = b.cornered = 0;
+		b.focus = 99;
 	}
 	ctx.r[5] = port;
 	ctx.r[6] = 0;   // default button layout
@@ -1276,6 +1727,9 @@ void hook_cpu_player(PPUContext& ctx, PPUFunc original) {
 	if (const char* e = std::getenv("BOT_GIVE")) {   // debugging: power-ups from the start (pickup handler)
 		PPUContext saved = ctx;
 		for (const char* p = e; *p; p = std::strchr(p, ',') ? std::strchr(p, ',') + 1 : "") {
+			// type@player: only that player
+			const char *at = std::strchr(p, '@'), *comma = std::strchr(p, ',');
+			if (at && (!comma || at < comma) && u32(std::atoi(at + 1)) != player) continue;
 			ctx.r[3] = b.obj;
 			ctx.r[4] = u64(std::atoi(p));
 			ppu_icall(ctx, 0x68A68);
