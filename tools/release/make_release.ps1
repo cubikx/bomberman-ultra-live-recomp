@@ -7,10 +7,11 @@
 # Players' setup step rebuilds whatever the new release changed, so only tag changes they get.
 param(
 	[Parameter(Mandatory = $true)][string]$Version,
-	[string]$OutDir = (Join-Path $PSScriptRoot '..\..\dist')
+	[string]$OutDir = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }   # not in param(): Windows PowerShell has no $PSScriptRoot there
 if ($Version -notmatch '^v\d+\.\d+\.\d+') { throw "Version looks like v1.2.3 (got '$Version')." }
 
 Push-Location $repo

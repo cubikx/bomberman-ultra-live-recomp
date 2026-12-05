@@ -17,6 +17,8 @@ were committed.
   `--install-tools`), then plain `BombermanUltraLive.bat`
   to play. It builds into `recompdata\` and keeps the game's output in `recompdata\logs\`. The
   README's step-by-step setup still works as before.
+- `tools/release/make_release.ps1` packs a release zip from the committed project, for anyone making
+  their own release.
 
 ### Changed
 - Computer players (`cpu_ai = smart`) play more like people:
