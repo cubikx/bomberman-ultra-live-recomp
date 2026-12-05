@@ -41,6 +41,7 @@ struct PushConstants {
 	float vp_offset[4];
 	float surface[4];
 	float alpha_test[4];
+	float res_scale[4];
 };
 
 // ---------------------------------------------------------------------------
@@ -62,11 +63,28 @@ constexpr u32 DESC_POOL_SETS = 4096;
 
 VkFormat g_depth24_format;
 
-// Render scale: render targets are g_res times their guest size in each direction
-// (settings.ini [video] render_scale). Shaders work in guest pixels; the viewport,
-// scissor and clears are scaled, and transfers to or from guest memory are scaled
-// back to the guest size on the way.
-u32 g_res = 1;
+// Render scale (settings.ini render_scale), in halves: 2 = 1x, 3 = 1.5x, ... 8 = 4x.
+// Shaders work in guest pixels; the viewport, scissor and clears are scaled, and
+// transfers to or from guest memory are scaled back to the guest size on the way.
+//
+// Rounding rule, for scales that don't give whole pixels (1.5x of the 80x45 bloom target
+// is 120x67.5):
+// - A render target's host size is its guest size times the scale, rounded up (host_size).
+// - The whole guest surface always maps onto the whole host image (the viewport covers
+//   the image), so each target has its own exact host/guest ratio per axis (68/45, not
+//   1.5). Everything else goes through that ratio: guest pixel edges (scissor, clears,
+//   the frame copy) map with host_edge(), rounded to nearest, and WPOS in the fragment
+//   shader divides by it. Sampling a render target uses normalized coordinates over the
+//   whole image, so it lines up with the same mapping.
+// At whole scales the ratio is the scale itself and every edge maps exactly.
+u32 g_res_halves = 2;
+
+u32 host_size(u32 guest) { return (guest * g_res_halves + 1) / 2; }
+// Guest pixel edge `g` of an axis `guest` pixels long, on the host image `host` pixels long.
+u32 host_edge(u32 g, u32 guest, u32 host) {
+	if (!guest) return 0;
+	return u32((u64(g) * host * 2 + guest) / (u64(guest) * 2));
+}
 
 u32 find_memory(u32 type_bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags prefer = 0) {
 	VkPhysicalDeviceMemoryProperties props;
@@ -317,7 +335,8 @@ struct RenderTarget {
 	u32 ea = 0, pitch = 0;
 	u32 surface_format = 0;   // RSX color or depth format code
 	bool depth = false;
-	u32 scale_x = 1, scale_y = 1;
+	u32 aa_x = 1, aa_y = 1;     // samples per guest pixel (the image in guest memory is that much larger)
+	u32 guest_w = 0, guest_h = 0;   // size in guest memory, in samples; the image is host_size() of it
 	bool gpu_dirty = false;    // GPU holds data newer than guest memory
 	bool cpu_dirty = false;    // guest memory was written; re-upload before use
 	u64 last_used = 0;
@@ -346,8 +365,20 @@ u32 color_bpp(u32 f) {
 bool color_format_supported(u32 f) { return f == 4 || f == 5 || f == 8 || f == 11 || f == 12 || f == 13; }
 
 // size of a render target in guest memory
-u32 guest_w(const RenderTarget& rt) { return rt.image.width / g_res; }
-u32 guest_h(const RenderTarget& rt) { return rt.image.height / g_res; }
+u32 guest_w(const RenderTarget& rt) { return rt.guest_w; }
+u32 guest_h(const RenderTarget& rt) { return rt.guest_h; }
+bool scaled(const RenderTarget& rt) { return rt.image.width != rt.guest_w || rt.image.height != rt.guest_h; }
+
+// Host rectangle of the surface rectangle x0..x1, y0..y1 (in surface pixels, before anti-aliasing).
+VkRect2D host_rect(const RenderTarget& rt, s32 x0, s32 y0, s32 x1, s32 y1) {
+	x1 = std::max(x1, x0);
+	y1 = std::max(y1, y0);
+	u32 hx0 = host_edge(u32(x0) * rt.aa_x, rt.guest_w, rt.image.width);
+	u32 hy0 = host_edge(u32(y0) * rt.aa_y, rt.guest_h, rt.image.height);
+	u32 hx1 = host_edge(u32(x1) * rt.aa_x, rt.guest_w, rt.image.width);
+	u32 hy1 = host_edge(u32(y1) * rt.aa_y, rt.guest_h, rt.image.height);
+	return {{s32(hx0), s32(hy0)}, {hx1 - hx0, hy1 - hy0}};
+}
 
 // A guest-size color image of format `fmt`, for scaled transfers (one per size and format).
 Image& guest_size_image(u32 w, u32 h, VkFormat fmt) {
@@ -405,7 +436,7 @@ void upload_target(RenderTarget& rt) {
 	for (u32 y = 0; y < h; y++)
 		guest_to_image(rt.surface_format, vm_ptr(rt.ea + y * rt.pitch), g_ring.b.ptr + off + VkDeviceSize(y) * w * bpp, w);
 	end_rendering();
-	Image& dst = g_res > 1 ? guest_size_image(w, h, rt.image.format) : rt.image;
+	Image& dst = scaled(rt) ? guest_size_image(w, h, rt.image.format) : rt.image;
 	transition(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 	VkBufferImageCopy copy{};
 	copy.bufferOffset = off;
@@ -430,7 +461,7 @@ void readback_target(RenderTarget& rt, bool wait = true) {
 	end_rendering();
 	ensure_recording();
 	Image* from = &rt.image;
-	if (g_res > 1) {
+	if (scaled(rt)) {
 		from = &guest_size_image(w, h, rt.image.format);
 		blit_image(rt.image, *from);
 	}
@@ -456,11 +487,13 @@ void readback_target(RenderTarget& rt, bool wait = true) {
 	if (wait) submit(true);
 }
 
-RenderTarget* get_target(u32 ea, u32 pitch, u32 fmt, bool depth, u32 w, u32 h, u32 sx, u32 sy) {
+// w, h: the surface clip size; ax, ay: samples per pixel (anti-aliasing)
+RenderTarget* get_target(u32 ea, u32 pitch, u32 fmt, bool depth, u32 w, u32 h, u32 ax, u32 ay) {
 	// color and depth targets may share an address; bit 0 of the key tells them apart
 	auto& slot = g_targets[ea | u32(depth)];
 	VkFormat vkfmt = depth ? (fmt == 1 ? VK_FORMAT_D16_UNORM : g_depth24_format) : color_format(fmt);
-	if (slot && (slot->image.width != w * sx || slot->image.height != h * sy || slot->image.format != vkfmt ||
+	u32 gw = w * ax, gh = h * ay;
+	if (slot && (slot->guest_w != gw || slot->guest_h != gh || slot->image.format != vkfmt ||
 	             slot->depth != depth)) {
 		readback_target(*slot);
 		submit(true);   // the old image may still be referenced by recorded or running commands
@@ -474,23 +507,25 @@ RenderTarget* get_target(u32 ea, u32 pitch, u32 fmt, bool depth, u32 w, u32 h, u
 		rt.pitch = pitch;
 		rt.surface_format = fmt;
 		rt.depth = depth;
-		rt.scale_x = sx;
-		rt.scale_y = sy;
+		rt.aa_x = ax;
+		rt.aa_y = ay;
+		rt.guest_w = gw;
+		rt.guest_h = gh;
 		if (depth) {
 			VkImageAspectFlags aspect = VK_IMAGE_ASPECT_DEPTH_BIT | (fmt == 1 ? 0 : VK_IMAGE_ASPECT_STENCIL_BIT);
-			rt.image = make_image(w * sx, h * sy, vkfmt,
+			rt.image = make_image(host_size(gw), host_size(gh), vkfmt,
 			                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
 			                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
 			                      aspect);
 		} else {
-			rt.image = make_image(w * sx, h * sy, vkfmt,
+			rt.image = make_image(host_size(gw), host_size(gh), vkfmt,
 			                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
 			                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
 			                      VK_IMAGE_ASPECT_COLOR_BIT);
 			rt.cpu_dirty = true;   // start from whatever is in guest memory
 		}
-		LOG_INFO("rsx: render target 0x%08x %s fmt %u %ux%u (x%ux%u), pitch %u", ea, depth ? "depth" : "color", fmt,
-		         w, h, sx, sy, pitch);
+		LOG_INFO("rsx: render target 0x%08x %s fmt %u %ux%u (aa %ux%u, image %ux%u), pitch %u", ea,
+		         depth ? "depth" : "color", fmt, w, h, ax, ay, rt.image.width, rt.image.height, pitch);
 	}
 	slot->pitch = pitch;
 	slot->last_used = g_frame;
@@ -504,7 +539,7 @@ struct Surface {
 	RenderTarget* color = nullptr;
 	RenderTarget* depth = nullptr;
 	u32 clip_w = 0, clip_h = 0;
-	u32 scale_x = 1, scale_y = 1;
+	u32 aa_x = 1, aa_y = 1;
 	bool operator==(const Surface& o) const {
 		return color == o.color && depth == o.depth && clip_w == o.clip_w && clip_h == o.clip_h;
 	}
@@ -516,8 +551,8 @@ Surface current_surface() {
 	Surface s;
 	u32 fmt = reg(SURFACE_FORMAT);
 	u32 color_fmt = fmt & 0x1F, depth_fmt = (fmt >> 5) & 7, aa = (fmt >> 12) & 0xF;
-	s.scale_x = ((aa == 3 || aa == 4 || aa == 5) ? 2 : 1) * g_res;
-	s.scale_y = ((aa == 4 || aa == 5) ? 2 : 1) * g_res;
+	s.aa_x = (aa == 3 || aa == 4 || aa == 5) ? 2 : 1;
+	s.aa_y = (aa == 4 || aa == 5) ? 2 : 1;
 	u32 clip_h_reg = reg(SURFACE_CLIP_HORIZONTAL), clip_v_reg = reg(SURFACE_CLIP_VERTICAL);
 	s.clip_w = (clip_h_reg >> 16) + (clip_h_reg & 0xFFFF);
 	s.clip_h = (clip_v_reg >> 16) + (clip_v_reg & 0xFFFF);
@@ -525,15 +560,15 @@ Surface current_surface() {
 	u32 target = reg(SURFACE_COLOR_TARGET);
 	if (target & 1 || target == 0x13) {
 		u32 ea = location_ea(reg(CONTEXT_DMA_COLOR_A) == CONTEXT_DMA_MAIN, reg(SURFACE_COLOR_AOFFSET));
-		s.color = get_target(ea, reg(SURFACE_PITCH_A), color_fmt, false, s.clip_w, s.clip_h, s.scale_x, s.scale_y);
+		s.color = get_target(ea, reg(SURFACE_PITCH_A), color_fmt, false, s.clip_w, s.clip_h, s.aa_x, s.aa_y);
 	} else if (target == 2) {
 		u32 ea = location_ea(reg(CONTEXT_DMA_COLOR_B) == CONTEXT_DMA_MAIN, reg(SURFACE_COLOR_BOFFSET));
-		s.color = get_target(ea, reg(SURFACE_PITCH_B), color_fmt, false, s.clip_w, s.clip_h, s.scale_x, s.scale_y);
+		s.color = get_target(ea, reg(SURFACE_PITCH_B), color_fmt, false, s.clip_w, s.clip_h, s.aa_x, s.aa_y);
 	}
 	// libgcm sets a zeta pitch of 64 when there is no depth buffer
 	if (depth_fmt && reg(SURFACE_PITCH_Z) > 64 && reg(SURFACE_PITCH_Z) != 0xFFFFFFFF) {
 		u32 ea = location_ea(reg(CONTEXT_DMA_ZETA) == CONTEXT_DMA_MAIN, reg(SURFACE_ZETA_OFFSET));
-		s.depth = get_target(ea, reg(SURFACE_PITCH_Z), depth_fmt, true, s.clip_w, s.clip_h, s.scale_x, s.scale_y);
+		s.depth = get_target(ea, reg(SURFACE_PITCH_Z), depth_fmt, true, s.clip_w, s.clip_h, s.aa_x, s.aa_y);
 	}
 	return s;
 }
@@ -1269,8 +1304,7 @@ void draw() {
 	if (flip_y) sy = s32(window_h) - (sy + shh);
 	s32 x0 = std::max(sx, 0), y0 = std::max(sy, 0);
 	s32 x1 = std::min(sx + sw, s32(surface.clip_w)), y1 = std::min(sy + shh, s32(surface.clip_h));
-	VkRect2D scissor{{x0 * s32(surface.scale_x), y0 * s32(surface.scale_y)},
-	                 {u32(std::max(0, x1 - x0)) * surface.scale_x, u32(std::max(0, y1 - y0)) * surface.scale_y}};
+	VkRect2D scissor = host_rect(*any, x0, y0, x1, y1);
 	vkCmdSetScissor(g_cmd, 0, 1, &scissor);
 	u32 cull = reg(CULL_FACE);
 	vkCmdSetCullMode(g_cmd, !(reg(CULL_FACE_ENABLE) & 1) ? VK_CULL_MODE_NONE
@@ -1305,7 +1339,8 @@ void draw() {
 	pc.alpha_test[0] = af >= 0x200 && af <= 0x207 ? float(af - 0x200) : 7.0f;
 	pc.alpha_test[1] = float(reg(ALPHA_REF) & 0xFF) / 255.0f;
 	pc.alpha_test[2] = (reg(ALPHA_TEST_ENABLE) & 1) ? 1.0f : 0.0f;
-	pc.alpha_test[3] = float(g_res);
+	pc.res_scale[0] = float(any->image.width) / float(any->guest_w);
+	pc.res_scale[1] = float(any->image.height) / float(any->guest_h);
 	vkCmdPushConstants(g_cmd, g_pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
 	                   sizeof(pc), &pc);
 
@@ -1330,7 +1365,7 @@ void draw() {
 			std::fprintf(f, " idxdma %08x idxea %08x base %u el", idx_dma, idx_ea, base_index);
 			for (size_t k = 0; k < std::min<size_t>(elements.size(), 12); k++) std::fprintf(f, " %u", elements[k]);
 			std::fprintf(f, " win %08x clip %ux%u x%ux%u sc %08x %08x -> %d,%d %ux%u vp %g %g %g %g |", window,
-			             surface.clip_w, surface.clip_h, surface.scale_x, surface.scale_y, sh, sv, scissor.offset.x,
+			             surface.clip_w, surface.clip_h, surface.aa_x, surface.aa_y, sh, sv, scissor.offset.x,
 			             scissor.offset.y, scissor.extent.width, scissor.extent.height, pc.vp_scale[0],
 			             pc.vp_scale[1], pc.vp_offset[0], pc.vp_offset[1]);
 			for (u32 t = 0; t < shader::MAX_TEXTURE_UNITS; t++)
@@ -1368,9 +1403,9 @@ void draw() {
 
 void init() {
 	g_gpu = video::gpu();
-	// auto: the smallest scale whose height covers the largest display (1080p: 2, 4K: 3)
-	g_res = config::get().render_scale;
-	if (!g_res) g_res = std::clamp((video::display_height() + 719) / 720, 1u, 4u);
+	// auto: the smallest whole scale whose height covers the largest display (1080p: 2, 4K: 3)
+	g_res_halves = config::get().render_scale_halves;
+	if (!g_res_halves) g_res_halves = 2 * std::clamp((video::display_height() + 719) / 720, 1u, 4u);
 	VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
 	pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
 	pci.queueFamilyIndex = g_gpu.queue_family;
@@ -1448,7 +1483,8 @@ void init() {
 	transition(g_dummy_texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 	submit(true);
 	g_dummy_sampler = sampler(0x00010101, 0x02020000);
-	LOG_INFO("rsx: Vulkan renderer ready (depth format %d, render scale %u)", int(g_depth24_format), g_res);
+	LOG_INFO("rsx: Vulkan renderer ready (depth format %d, render scale %u%s)", int(g_depth24_format), g_res_halves / 2,
+	         g_res_halves & 1 ? ".5" : "");
 }
 
 void clear(u32 mask) {
@@ -1464,8 +1500,7 @@ void clear(u32 mask) {
 	s32 x0 = std::max(sx, 0), y0 = std::max(sy, 0);
 	s32 x1 = std::min(sx + sw, s32(s.clip_w)), y1 = std::min(sy + shh, s32(s.clip_h));
 	if (x1 <= x0 || y1 <= y0) return;
-	VkClearRect rect{{{x0 * s32(s.scale_x), y0 * s32(s.scale_y)},
-	                  {u32(x1 - x0) * s.scale_x, u32(y1 - y0) * s.scale_y}}, 0, 1};
+	VkClearRect rect{host_rect(s.color ? *s.color : *s.depth, x0, y0, x1, y1), 0, 1};
 	VkClearAttachment atts[2];
 	u32 n = 0;
 	if ((mask & 0xF0) && s.color) {
@@ -1544,8 +1579,8 @@ bool read_scaled(u32 ea, u32 w, u32 h, std::vector<u32>& out, u32& out_w, u32& o
 	if (it == g_targets.end() || it->second->cpu_dirty || it->second->image.format != VK_FORMAT_B8G8R8A8_UNORM)
 		return false;
 	RenderTarget& rt = *it->second;
-	out_w = std::min(w * rt.scale_x, rt.image.width);
-	out_h = std::min(h * rt.scale_y, rt.image.height);
+	out_w = host_edge(std::min(w * rt.aa_x, rt.guest_w), rt.guest_w, rt.image.width);
+	out_h = host_edge(std::min(h * rt.aa_y, rt.guest_h), rt.guest_h, rt.image.height);
 	VkDeviceSize size = VkDeviceSize(out_w) * out_h * 4;
 	if (size > RING_SIZE) return false;
 	VkDeviceSize off = ring_alloc(size, 16);
@@ -1569,7 +1604,8 @@ bool present(u32 ea, u32 w, u32 h) {
 	if (it == g_targets.end() || it->second->cpu_dirty || it->second->image.format != VK_FORMAT_B8G8R8A8_UNORM)
 		return false;
 	RenderTarget& rt = *it->second;
-	VkImage dst = video::frame_image(w * g_res, h * g_res);
+	u32 dst_w = host_size(w), dst_h = host_size(h);   // 1280x720 at 1.5x: 1920x1080
+	VkImage dst = video::frame_image(dst_w, dst_h);
 	end_rendering();
 	ensure_recording();
 	transition(rt.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -1586,9 +1622,10 @@ bool present(u32 ea, u32 w, u32 h) {
 	                     nullptr, 1, &b);
 	VkImageBlit blit{};
 	blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-	blit.srcOffsets[1] = {s32(std::min(w * rt.scale_x, rt.image.width)), s32(std::min(h * rt.scale_y, rt.image.height)), 1};
+	blit.srcOffsets[1] = {s32(host_edge(std::min(w * rt.aa_x, rt.guest_w), rt.guest_w, rt.image.width)),
+	                      s32(host_edge(std::min(h * rt.aa_y, rt.guest_h), rt.guest_h, rt.image.height)), 1};
 	blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-	blit.dstOffsets[1] = {s32(w * g_res), s32(h * g_res), 1};
+	blit.dstOffsets[1] = {s32(dst_w), s32(dst_h), 1};
 	vkCmdBlitImage(g_cmd, rt.image.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 	               1, &blit, VK_FILTER_LINEAR);
 	b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;

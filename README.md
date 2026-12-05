@@ -251,8 +251,10 @@ Deleting any one of these folders resets just that part; the game starts cleanly
 Step 4.
 
 **Sharper picture:** the game renders at a multiple of the PS3's 1280x720, set by `render_scale`
-in `settings.ini`. The default, `1`, is the PS3 look. `2` to `4` are sharper and need a faster
-graphics card; `auto` picks a scale to suit your display. Restart the game after changing it.
+in `settings.ini`, from `1` to `4` in steps of `0.5`. The default, `1`, is the PS3 look. `1.5`
+(1920x1080) suits a 1080p screen or a laptop's integrated graphics; `2` to `4` are sharper and
+need a faster graphics card; `auto` picks a whole scale to suit your display. Restart the game
+after changing it.
 
 **Costume pickups:** the wardrobe icon (it unlocks a costume piece) appears about a minute
 into local matches of 2 minutes or more. The original game skips it whenever its spot is

@@ -23,7 +23,8 @@ inline constexpr const char* PUSH_BLOCK =
 	"\tvec4 vp_scale;    // viewport scale (window = ndc * scale + offset)\n"
 	"\tvec4 vp_offset;\n"
 	"\tvec4 surface;     // x = width, y = height, z = 1 if the window origin is bottom-left, w = window height\n"
-	"\tvec4 alpha_test;  // x = compare func (0..7), y = reference, z = enabled, w = render scale\n"
+	"\tvec4 alpha_test;  // x = compare func (0..7), y = reference, z = enabled\n"
+	"\tvec4 res_scale;   // x, y = host pixels per guest pixel of the render target (WPOS)\n"
 	"} pc;\n";
 
 struct VertexProgram {

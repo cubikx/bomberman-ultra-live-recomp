@@ -131,8 +131,8 @@ private:
 		};
 		switch (reg) {
 		case 0:   // WPOS, in guest pixels (the target may be rendered at a multiple of its size)
-			return "vec4(gl_FragCoord.x / pc.alpha_test.w, (pc.surface.z > 0.5) ? pc.surface.w - gl_FragCoord.y / "
-			       "pc.alpha_test.w : gl_FragCoord.y / pc.alpha_test.w, gl_FragCoord.z, gl_FragCoord.w)";
+			return "vec4(gl_FragCoord.x / pc.res_scale.x, (pc.surface.z > 0.5) ? pc.surface.w - gl_FragCoord.y / "
+			       "pc.res_scale.y : gl_FragCoord.y / pc.res_scale.y, gl_FragCoord.z, gl_FragCoord.w)";
 		case 1: return "clamp(" + var(1) + ", 0.0, 1.0)";   // COL0
 		case 2: return "clamp(" + var(2) + ", 0.0, 1.0)";   // COL1
 		case 3: return var(5) + ".xxxx";                    // FOGC

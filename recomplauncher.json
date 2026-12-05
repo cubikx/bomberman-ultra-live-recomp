@@ -87,6 +87,7 @@
       "help": "What the game draws at. 720p is the PS3's own; higher is sharper and needs a faster graphics card.",
       "choices": [
         { "label": "720p (PS3)", "set": { "render_scale": "1" } },
+        { "label": "1080p", "set": { "render_scale": "1.5" } },
         { "label": "1440p", "set": { "render_scale": "2" } },
         { "label": "4K", "set": { "render_scale": "3" } },
         { "label": "5K", "set": { "render_scale": "4" } },

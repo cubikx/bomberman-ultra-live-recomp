@@ -51,13 +51,15 @@ aggressive_costume_spawns = on
 #   original - the game's own computer players
 cpu_ai = smart
 )"},
-	{"render_scale", R"(# Render resolution, as a multiple of the game's own 1280x720:
+	{"render_scale", R"(# Render resolution, as a multiple of the game's own 1280x720 (1 to 4, in steps of 0.5):
 #   auto - enough for the largest connected display (1080p and 1440p: 2, 4K: 3)
 #   1    - 1280x720, as on the PS3 (default)
+#   1.5  - 1920x1080
 #   2    - 2560x1440
 #   3    - 3840x2160
 #   4    - 5120x2880
-# Higher is sharper when the window is large, and needs a faster graphics card.
+# 2.5 and 3.5 work too. Higher is sharper when the window is large, and needs a faster
+# graphics card.
 render_scale = 1
 )"},
 	{"hud_raise", R"(# Match status bar (player heads, wins, clock) at the top of the screen. In the
@@ -140,9 +142,17 @@ bool apply(const std::string& key, const std::string& value, const std::filesyst
 	}
 	if (key == "render_scale") {
 		std::string v = lower(value);
-		if (v == "auto") g_settings.render_scale = 0;
-		else if (v.size() == 1 && v[0] >= '1' && v[0] <= '4') g_settings.render_scale = uint32_t(v[0] - '0');
-		else LOG_WARN("config: %s:%d: render_scale must be auto or 1 to 4 (got '%s')", file.string().c_str(), line, value.c_str());
+		// a whole number 1 to 4, optionally with ".0" or ".5" (parsed by hand: no locale)
+		uint32_t halves = 0;
+		if (v.size() >= 1 && v[0] >= '1' && v[0] <= '4') {
+			halves = uint32_t(v[0] - '0') * 2;
+			if (v.size() == 1 || (v.size() == 3 && v[1] == '.' && v[2] == '0')) {}
+			else if (v.size() == 3 && v[1] == '.' && v[2] == '5' && v[0] != '4') halves++;
+			else halves = 0;
+		}
+		if (v == "auto") g_settings.render_scale_halves = 0;
+		else if (halves) g_settings.render_scale_halves = halves;
+		else LOG_WARN("config: %s:%d: render_scale must be auto or 1 to 4 in steps of 0.5 (got '%s')", file.string().c_str(), line, value.c_str());
 		return true;
 	}
 	if (key == "hud_raise") {
