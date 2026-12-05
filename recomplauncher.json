@@ -36,13 +36,13 @@
     "program": ["BombermanUltraLive.bat"],
     "args": ["--prepare", "--game={input:game}", "--rpcs3={input:rpcs3}", "--xbox360={input:xbox360}"],
     "label": "Building Bomberman ULTRA LIVE! on your PC from your copy (5 to 15 minutes the first time)",
-    "done": ["{data}/build/bomberman.exe", "{data}/game/USRDIR/EBOOT.elf"],
+    "done": ["{data}/bin/bomberman.exe", "{data}/game/USRDIR/EBOOT.elf"],
     "keeps_copy": true,
     "options": [
       {
         "id": "install_tools",
         "label": "Install the build tools",
-        "note": "Installs what this PC is missing with winget: Visual Studio 2022 Build Tools (C++), LLVM, CMake, Ninja, Python and Git. Windows may ask for permission.",
+        "note": "Installs what this PC is missing with winget: Visual Studio 2022 Build Tools (C++), LLVM, CMake, Ninja and Python. Windows may ask for permission.",
         "os": ["windows"],
         "required": true,
         "args": ["--install-tools"],
@@ -69,7 +69,7 @@
     ]
   },
   "start": {
-    "program": ["recompdata/build/bomberman.exe", "BombermanUltraLive.bat"],
+    "program": ["recompdata/bin/bomberman.exe", "BombermanUltraLive.bat"],
     "args": ["--game", "{data}/game", "--user", "{data}/user", "--live", "{data}/live", "--log", "{data}/logs/bomberman.log"]
   },
   "config": [

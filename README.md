@@ -76,7 +76,8 @@ The switches named below are in `user\settings\settings.ini`.
    The game is built on your PC from your copy: 5 to 15 minutes the first time.
 4. Press Play. The game's settings are on its page in the launcher too.
 
-Updates are rebuilt by themselves, without asking for your copy again. Your settings, saves and
+Updates are rebuilt by themselves, without asking for your copy again. The build files are deleted
+once the game is built, so it takes about 200 MB of disk space. Your settings, saves and
 trophies are in the game's `recompdata\user\` folder (**Saves and settings** on its page).
 
 **Without RecompLauncher, in one command:** once the tools from [What you need](#what-you-need) are
@@ -113,7 +114,7 @@ Options for the first command:
 - [CMake](https://cmake.org/download/) 3.24 or newer (on `PATH`)
 - [Ninja](https://github.com/ninja-build/ninja/releases) (on `PATH`)
 - [Python](https://www.python.org/downloads/) 3.10 or newer (on `PATH` as `python`)
-- [Git](https://git-scm.com/download/win) (on `PATH`)
+- [Git](https://git-scm.com/download/win) (on `PATH`; to get this project and its updates)
 
 To install them all from PowerShell, run these one at a time:
 

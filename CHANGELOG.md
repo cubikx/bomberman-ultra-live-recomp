@@ -32,6 +32,10 @@ were committed.
   `default.xex` as it comes and decrypt it themselves, so there's no xextool step. A
   `default_dec.xex` you made before still works. They also take the game's Xbox Live Arcade
   package (the `LIVE` file) in place of a folder, so nothing needs extracting from it first.
+- The RecompLauncher install takes about 200 MB instead of 700: once the game is built, the build
+  files are deleted and `bomberman.exe` is kept in `recompdata\bin\`. An update that changes the
+  game now builds it from scratch, which takes a few minutes. The build downloads its libraries as
+  source archives (about 25 MB) instead of git clones, so setting up no longer needs Git.
 - Computer players (`cpu_ai = smart`) play more like people:
   - They now and then back away from a player with much better power-ups, keeping about 5 tiles
     away for a few seconds (most often on Easy, least on Hard), and step away from anyone they've

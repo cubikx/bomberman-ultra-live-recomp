@@ -14,21 +14,30 @@ launcher's setup step.
 | --- | --- |
 | Easy Setup: the player picks their `.pkg` or `NPUB30051` folder | Checked by the launcher: title ID `NPUB30051` (from `PARAM.SFO`, or the package's content ID) |
 | Setup (`prepare`) | `BombermanUltraLive.bat --prepare --game=<folder or .pkg> [--rpcs3=<folder>] [--xbox360=<folder or LIVE package>] [--get-rpcs3] [--install-tools] [--live-voice]`, which runs `tools/launcher/setup.ps1` |
-| Play (`start`) | `recompdata/build/bomberman.exe` (`{data}` is always `recompdata` in the game's folder) with `--game`, `--user` and `--live` in `{data}` and `--log {data}/logs/bomberman.log` (written only with `log_file = on` in settings.ini, the Log file setting); `BombermanUltraLive.bat` when the exe isn't there. The exe is a windowed program, so no console opens |
+| Play (`start`) | `recompdata/bin/bomberman.exe` (`{data}` is always `recompdata` in the game's folder) with `--game`, `--user` and `--live` in `{data}` and `--log {data}/logs/bomberman.log` (written only with `log_file = on` in settings.ini, the Log file setting); `BombermanUltraLive.bat` when the exe isn't there. The exe is a windowed program, so no console opens |
 
 `{data}` is the game's `recompdata` folder (`RECOMPLAUNCHER_DATA`). Everything the port makes is in
-it: `game\` (the copied game files), `generated\` (recompiled code), `build\`, `live\`, `user\`
-(settings, saves, profiles, trophies), `logs\` and `cache\`.
+it: `game\` (the copied game files), `generated\` (recompiled code), `bin\` (`bomberman.exe`), `live\`,
+`user\` (settings, saves, profiles, trophies), `logs\` and `cache\`. `build\` exists only while
+building.
 
 `setup.ps1` installs a `.pkg` first (see below), checks the copy (title ID and version 01.04 from `PARAM.SFO`), copies it into
 `{data}\game`, decrypts `EBOOT.BIN` into `{data}\game\USRDIR\EBOOT.elf` (see below), checks for the build tools (and with `--install-tools` installs what's missing
-with winget), recompiles, builds with CMake and Ninja (`-DGENERATED_DIR={data}/generated`), and
+with winget), recompiles, builds with CMake and Ninja (`-DGENERATED_DIR={data}/generated`), copies
+`bomberman.exe` into `{data}\bin` and deletes `{data}\build`, and
 makes the Bomberman LIVE files if given the 360 folder or package (`make_live.py` decrypts `default.xex`
 in memory with `tools/media/xex.py`: the public Xbox 360 retail key and Windows' AES, no xextool). Each part has a stamp of what it was made
 from (the recompiler and the ELF; the runtime sources and `CMakeLists.txt`; the 360 folder and
 `tools/media`), so a run after an update redoes only what changed, and prints
 `progress 1 Already built` when nothing did. `keeps_copy` lets the launcher run it after an update
 without the player's copy: it uses `{data}\game`.
+
+The build tree isn't kept: the library sources and object files are about 500 MB, against 13 MB
+for the exe, so an install is about 200 MB instead of 700. The cost is that every update touching
+the runtime or the recompiler builds from scratch (a few minutes, and the libraries' source
+archives, about 25 MB, are downloaded again); the build stamp is kept in `bin\`. CMake fetches
+the libraries as source archives checked against their SHA-256, not git clones, so the setup
+step doesn't need Git.
 
 ### Decrypting EBOOT.BIN
 

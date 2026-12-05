@@ -32,7 +32,7 @@ shift
 goto args
 
 :run
-set "EXE=%DATA%\build\bomberman.exe"
+set "EXE=%DATA%\bin\bomberman.exe"
 if not exist "%EXE%" (
 	echo Bomberman ULTRA LIVE! isn't built yet. Run: BombermanUltraLive.bat --prepare --game=^<your NPUB30051 folder^>
 	exit /b 120

@@ -17,32 +17,35 @@ endif()
 # --- third-party: SDL3 (window/input/audio), Vulkan headers, volk (Vulkan loader) ---
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
+# Source archives with their SHA-256, not git clones: smaller downloads, no git history kept, and
+# no Git needed to build.
 FetchContent_Declare(SDL3
-	GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-	GIT_TAG release-3.2.10
-	GIT_SHALLOW TRUE)
+	URL https://github.com/libsdl-org/SDL/archive/refs/tags/release-3.2.10.tar.gz
+	URL_HASH SHA256=8a6ddc3e70de897f7921da275ac71e375de89dad802aa2932649d1fea9068478
+	DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_Declare(VulkanHeaders
-	GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
-	GIT_TAG vulkan-sdk-1.4.304.0
-	GIT_SHALLOW TRUE
+	URL https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-1.4.304.0.tar.gz
+	URL_HASH SHA256=46f8f5b6384a36c688e0c40d28d534df41d22de406493dfb5c9b7bcc29672613
+	DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 	SOURCE_SUBDIR do-not-add)      # headers only
 FetchContent_Declare(volk
-	GIT_REPOSITORY https://github.com/zeux/volk.git
-	GIT_TAG vulkan-sdk-1.4.304.0
-	GIT_SHALLOW TRUE
+	URL https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.4.304.0.tar.gz
+	URL_HASH SHA256=2a563c9dd926c804d91d7b84c59516678ccb32d039038049fc20eb22547c88fb
+	DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 	SOURCE_SUBDIR do-not-add)      # built below as a single source file
 FetchContent_Declare(imgui
-	GIT_REPOSITORY https://github.com/ocornut/imgui.git
-	GIT_TAG v1.91.8
-	GIT_SHALLOW TRUE)
+	URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.8.tar.gz
+	URL_HASH SHA256=db3a2e02bfd6c269adf0968950573053d002f40bdfb9ef2e4a90bce804b0f286
+	DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_Declare(stb    # stb_image: trophy icons (PNG) from TROPHY.TRP
-	GIT_REPOSITORY https://github.com/nothings/stb.git
-	GIT_TAG 003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5
+	URL https://github.com/nothings/stb/archive/003501f6d7a8668ce8b6d875e34dd97ad0d5d5b5.tar.gz
+	URL_HASH SHA256=a6c31950b3bdf05eb92258768ba2a11bd44449490574b1aac67028452288c40d
+	DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 	SOURCE_SUBDIR do-not-add)      # header only
 FetchContent_Declare(glslang
-	GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
-	GIT_TAG 15.1.0
-	GIT_SHALLOW TRUE)
+	URL https://github.com/KhronosGroup/glslang/archive/refs/tags/15.1.0.tar.gz
+	URL_HASH SHA256=4bdcd8cdb330313f0d4deed7be527b0ac1c115ff272e492853a6e98add61b4bc
+	DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)

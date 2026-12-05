@@ -12,7 +12,7 @@
 #                       decrypt with it, and delete it again
 #   --data=<folder>     where everything goes (default: RECOMPLAUNCHER_DATA, else recompdata\ in the project)
 #   --install-tools     install the missing build tools with winget (accepting the Visual Studio
-#                       Build Tools license, and those of LLVM, CMake, Ninja, Python and Git)
+#                       Build Tools license, and those of LLVM, CMake, Ninja and Python)
 #   --xbox360=<folder>  optional: your Xbox 360 files for the Bomberman LIVE look and Custom Arenas
 #                       (default.xex as it comes, or default_dec.xex, and newmedia\; or the game's
 #                       Xbox Live Arcade package, the LIVE file), made into live\ by
@@ -27,8 +27,10 @@
 # In the data folder:
 #   game\        the game files (your NPUB30051 folder, with EBOOT.elf in place of EBOOT.BIN)
 #   generated\   the recompiled game code (made from your copy: it stays on this PC)
-#   build\       the build, with bomberman.exe
-#   live\        the optional Bomberman LIVE files
+#   bin\         bomberman.exe
+#   build\       only while building: deleted once bomberman.exe is in bin\, which saves about 500 MB
+#                (an update that changes the game builds it again from scratch, a few minutes)
+#   live\       the optional Bomberman LIVE files
 #   user\        settings, saves, profiles and trophies (made by the game)
 #   logs\        the game's output (BombermanUltraLive.bat)
 #   cache\       downloaded tools (vgmstream; RPCS3 while it decrypts) and the decryption stamp
@@ -84,7 +86,8 @@ $GameDir = Join-Path $Data 'game'
 $Gen = Join-Path $Data 'generated'
 $Build = Join-Path $Data 'build'
 $LiveDir = Join-Path $Data 'live'
-$Exe = Join-Path $Build 'bomberman.exe'
+$Bin = Join-Path $Data 'bin'
+$Exe = Join-Path $Bin 'bomberman.exe'
 New-Item -ItemType Directory -Force -Path $Data | Out-Null
 
 # --- stamps: what each part was made from --------------------------------------------------------
@@ -359,7 +362,7 @@ if ($Xbox) {
 	$liveStamp = Get-StringHash ("$Xbox|$Voice|$elfHash|" + (Get-TreeHash @('tools\media')))
 }
 $needRecomp = -not ((Test-Stamp $Gen $recompStamp) -and (Test-Path (Join-Path $Gen 'ppu_funcs.h')))
-$needBuild = $needRecomp -or -not ((Test-Stamp $Build $buildStamp) -and (Test-Path $Exe))
+$needBuild = $needRecomp -or -not ((Test-Stamp $Bin $buildStamp) -and (Test-Path $Exe))
 $needLive = $liveStamp -and -not (Test-Stamp $LiveDir $liveStamp)
 if (-not ($needRecomp -or $needBuild -or $needLive)) {
 	Out-Progress 1 'Already built'
@@ -409,7 +412,6 @@ function Get-MissingTools {
 	if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { $missing += , @('Ninja', 'Ninja-build.Ninja') }
 	$script:Py = Find-Python
 	if (-not $script:Py) { $missing += , @('Python 3.10 or newer', 'Python.Python.3.13') }
-	if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $missing += , @('Git', 'Git.Git') }
 	return , $missing
 }
 
@@ -474,8 +476,11 @@ if ($needRecomp) {
 
 # --- build ---------------------------------------------------------------------------------------
 if ($needBuild) {
-	Out-Progress 0.26 'Preparing the build (downloads SDL, Vulkan headers and other libraries the first time)'
-	Remove-Stamp $Build
+	Out-Progress 0.26 'Preparing the build (downloads SDL, Vulkan headers and other libraries, about 25 MB)'
+	Remove-Stamp $Bin
+	# Always a clean build: build\ is deleted after each one anyway, and what an earlier run left
+	# (cut off, or an older version that kept build\) is not reused.
+	if (Test-Path $Build) { Remove-Item $Build -Recurse -Force }
 	$clang = (Get-Command clang-cl).Source -replace '\\', '/'
 	$cfg = @('-S', $Repo, '-B', $Build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
 		"-DCMAKE_C_COMPILER=$clang", "-DCMAKE_CXX_COMPILER=$clang", "-DGENERATED_DIR=$($Gen -replace '\\', '/')")
@@ -494,8 +499,14 @@ if ($needBuild) {
 		}
 		return $l
 	}
-	if ($rc -ne 0 -or -not (Test-Path $Exe)) { Stop-Setup "The build stopped with code $rc. The lines above say why." }
-	Write-Stamp $Build $buildStamp
+	$built = Join-Path $Build 'bomberman.exe'
+	if ($rc -ne 0 -or -not (Test-Path $built)) { Stop-Setup "The build stopped with code $rc. The lines above say why." }
+	New-Item -ItemType Directory -Force -Path $Bin | Out-Null
+	Copy-Item $built $Exe -Force
+	Write-Stamp $Bin $buildStamp
+	# The rest of build\ (library sources, object files: about 500 MB) is only needed to build again.
+	Out-Progress 0.92 'Cleaning up the build files'
+	Remove-Item $Build -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # --- Bomberman LIVE files (optional) -------------------------------------------------------------
