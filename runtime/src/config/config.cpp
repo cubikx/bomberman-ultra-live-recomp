@@ -68,6 +68,14 @@ render_scale = 1
 # F11 or Alt+Enter switches between the two while playing.
 fullscreen = on
 )"},
+	{"frame_pacing", R"(# How the game keeps time with the display:
+#   auto  - wait for the display's refresh when it runs at 60 Hz or a multiple (120,
+#           180, 240 Hz), so every frame is shown for the same time (default). Other
+#           refresh rates, and variable refresh, use the timer.
+#   timer - a 59.94 Hz timer, as on the PS3, whatever the display does; frames can
+#           double or skip now and then
+frame_pacing = auto
+)"},
 	{"hud_raise", R"(# Match status bar (player heads, wins, clock) at the top of the screen. In the
 # original game it covers the top edge of the arena; this moves it up by that many
 # pixels of 720 (0 to 48):
@@ -166,6 +174,13 @@ bool apply(const std::string& key, const std::string& value, const std::filesyst
 		if (v == "on" || v == "true" || v == "1") g_settings.fullscreen = true;
 		else if (v == "off" || v == "false" || v == "0") g_settings.fullscreen = false;
 		else LOG_WARN("config: %s:%d: fullscreen must be on or off (got '%s')", file.string().c_str(), line, value.c_str());
+		return true;
+	}
+	if (key == "frame_pacing") {
+		std::string v = lower(value);
+		if (v == "auto") g_settings.frame_pacing = FramePacing::Auto;
+		else if (v == "timer") g_settings.frame_pacing = FramePacing::Timer;
+		else LOG_WARN("config: %s:%d: frame_pacing must be auto or timer (got '%s')", file.string().c_str(), line, value.c_str());
 		return true;
 	}
 	if (key == "hud_raise") {

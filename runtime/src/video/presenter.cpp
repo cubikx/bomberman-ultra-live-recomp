@@ -18,6 +18,7 @@
 #include "input/input.h"
 #include "runtime/kernel.h"
 #include "ui/overlay.h"
+#include "video/vblank.h"
 
 namespace video {
 namespace {
@@ -454,6 +455,7 @@ bool init(const char* title, int width, int height) {
 	g_window = SDL_CreateWindowWithProperties(props);
 	SDL_DestroyProperties(props);
 	if (!g_window) fatal("SDL_CreateWindow: %s", SDL_GetError());
+	vblank::start(g_window);
 	input::init();
 	create_instance();
 	create_device();

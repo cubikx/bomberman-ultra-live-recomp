@@ -173,6 +173,17 @@
       "defaults": { "exit_combo": "l2+r2+select+start" }
     },
     {
+      "id": "frame_pacing",
+      "label": "Frame pacing",
+      "group": "Troubleshooting",
+      "help": "Follow the display keeps every frame on screen for the same time on 60 and 120 Hz displays. Timer is the old 59.94 Hz pacing, which can double or skip a frame now and then.",
+      "choices": [
+        { "label": "Follow the display", "set": { "frame_pacing": "auto" } },
+        { "label": "Timer", "set": { "frame_pacing": "timer" } }
+      ],
+      "defaults": { "frame_pacing": "auto" }
+    },
+    {
       "id": "log_file",
       "label": "Log file",
       "group": "Troubleshooting",

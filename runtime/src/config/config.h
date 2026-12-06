@@ -19,6 +19,11 @@ enum class Presentation {
 	Live,    // the Xbox 360 release's "Bomberman LIVE" logo, title screen, button prompts and wording
 };
 
+enum class FramePacing {
+	Auto,    // follow the display's refresh when it is a multiple of 60 Hz (video/vblank.cpp), else the timer
+	Timer,   // always the 59.94 Hz timer, as before
+};
+
 enum class CpuAi {
 	Original,   // the game's own CPU players
 	Smart,      // the runtime's bots (hle/bot.cpp), playing through virtual pads
@@ -31,6 +36,7 @@ struct Settings {
 	// 0 = auto (from the display)
 	uint32_t render_scale_halves = 2;
 	bool fullscreen = true;   // start full screen (borderless, the desktop's resolution); F11 still toggles
+	FramePacing frame_pacing = FramePacing::Auto;
 	CpuAi cpu_ai = CpuAi::Smart;
 	uint32_t hud_raise = 36;     // pixels (of 720) to move the match status bar up; 0 = original
 	KeyboardMode keyboard = KeyboardMode::Auto;
