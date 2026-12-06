@@ -399,6 +399,12 @@ exe, `game\` and `live\`, and leaves any `user\` there alone (the default folder
   `media: presentation = live, but ... has no files` in this case.
 - **`make_live.py` says "vgmstream-cli not found"**: do [Step B](#step-b-get-vgmstream-for-the-voice),
   or add `--no-voice`.
+- **Windows says "Smart App Control blocked an app that may be unsafe"**: `bomberman.exe` is built
+  on your own PC, so it isn't signed, and Smart App Control can block any unsigned program it
+  hasn't seen before. Every rebuild is a new file, so one build may run and the next be blocked.
+  Smart App Control has no way to allow a single program. To play, turn it off: Windows Security,
+  App & browser control, Smart App Control settings, Off. On recent Windows 11 updates you can turn
+  it back on later, but it will block new builds again.
 - **Slow or stuttering on an older graphics card**: make sure `render_scale` is `1` in
   `user\settings\settings.ini`.
 - **Settings got messed up**: delete `user\settings\settings.ini`; it is recreated with the

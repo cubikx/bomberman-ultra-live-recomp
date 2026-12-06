@@ -69,6 +69,8 @@ were committed.
     trap, and keep playing while their mines wait to be stepped on.
 
 ### Fixed
+- README troubleshooting: what to do when Windows' Smart App Control blocks `bomberman.exe`
+  (it can block the unsigned exe the build makes on your PC).
 - Starting on a GPU whose driver refuses the renderer's preferred CPU-readable memory (seen on
   Snapdragon X / Adreno with the ARM64 build) failed with `vkAllocateMemory ... failed (-3)`. The
   renderer now tries every suitable memory type before giving up, and the log lists the GPU's
