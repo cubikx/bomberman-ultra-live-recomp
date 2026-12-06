@@ -32,7 +32,9 @@ The switches named below are in `user\settings\settings.ini`.
   begins.
 - Profiles are locked during a match, and a disconnected controller frees its profile.
 
-**Smarter CPU players** (`cpu_ai = smart`, the default; still being tuned)
+**Smarter CPU players** (`cpu_ai = smart`, the default)
+- Ongoing development: they are still being tuned, so how they play will keep changing between
+  releases.
 - More realistic / human-like play. CPU players no longer bumble around aimlessly.
 - Easy, Normal and Hard adjusts their awareness and aggression. They will make mistakes based on 
   their difficulty level as well.

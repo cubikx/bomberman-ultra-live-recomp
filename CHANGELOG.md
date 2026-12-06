@@ -80,6 +80,8 @@ were committed.
     trap, and keep playing while their mines wait to be stepped on.
 
 ### Fixed
+- The README notes that the smarter CPU players are ongoing development: they are still being
+  tuned, so how they play will keep changing between releases.
 - README troubleshooting: what to do when Windows' Smart App Control blocks `bomberman.exe`
   (it can block the unsigned exe the build makes on your PC).
 - Starting on a GPU whose driver refuses the renderer's preferred CPU-readable memory (seen on
