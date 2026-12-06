@@ -10,6 +10,7 @@
 // back to guest memory only when something reads that memory (a DMA copy, a dump).
 #include "renderer.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -102,42 +103,79 @@ struct Buffer {
 	VkDeviceSize size = 0;
 };
 
-Buffer make_host_buffer(VkDeviceSize size, VkBufferUsageFlags usage) {
-	Buffer b;
-	b.size = size;
-	VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-	bci.size = size;
-	bci.usage = usage;
-	VK_CHECK(vkCreateBuffer(g_gpu.device, &bci, nullptr, &b.buf));
-	VkMemoryRequirements req;
-	vkGetBufferMemoryRequirements(g_gpu.device, b.buf, &req);
-	VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-	mai.allocationSize = req.size;
-	// Cached if possible: readbacks are read by the CPU, and uncached reads are very slow. Every
-	// host-visible, coherent type is tried in that order, since a driver can refuse one: Adreno's
-	// Windows driver failed this with VK_ERROR_INITIALIZATION_FAILED (on its cached type?).
+// The memory types, for messages: "0:0x0 1:0x1 2:0x6 ..." (heap after "/").
+std::string memory_types_text() {
+	VkPhysicalDeviceMemoryProperties props;
+	vkGetPhysicalDeviceMemoryProperties(g_gpu.physical, &props);
+	std::string s;
+	char part[48];
+	for (u32 i = 0; i < props.memoryTypeCount; i++) {
+		std::snprintf(part, sizeof part, "%s%u:0x%x/%u", i ? " " : "", i, props.memoryTypes[i].propertyFlags,
+		              props.memoryTypes[i].heapIndex);
+		s += part;
+	}
+	return s;
+}
+
+// A mapped, host-visible, coherent buffer of `size` bytes, or smaller (halving down to
+// `min_size`) when the driver refuses that size; b.size says what it got.
+//
+// Cached if possible: readbacks are read by the CPU, and uncached reads are very slow. Every
+// host-visible, coherent type is tried in that order, each as a plain and then as a dedicated
+// allocation, since drivers can refuse some: Adreno X1's Windows driver (ARM64 build) failed a
+// plain 32 MB one in every such type with VK_ERROR_INITIALIZATION_FAILED.
+Buffer make_host_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize min_size) {
 	constexpr VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 	VkPhysicalDeviceMemoryProperties props;
 	vkGetPhysicalDeviceMemoryProperties(g_gpu.physical, &props);
+	VkPhysicalDeviceProperties gpu;
+	vkGetPhysicalDeviceProperties(g_gpu.physical, &gpu);
+	const VkDeviceSize asked = size;
 	VkResult r = VK_ERROR_UNKNOWN;
-	for (VkMemoryPropertyFlags w : {want | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, want}) {
-		for (u32 i = 0; i < props.memoryTypeCount && r != VK_SUCCESS; i++) {
-			VkMemoryPropertyFlags f = props.memoryTypes[i].propertyFlags;
-			if (!(req.memoryTypeBits & (1u << i)) || (f & w) != w) continue;
-			if (w == want && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) continue;   // tried in the first pass
-			mai.memoryTypeIndex = i;
-			r = vkAllocateMemory(g_gpu.device, &mai, nullptr, &b.mem);
-			if (r != VK_SUCCESS)
-				LOG_WARN("vulkan: %llu MB host buffer in memory type %u (flags 0x%x) failed (%d), trying the next",
-				         (unsigned long long)(req.size >> 20), i, f, int(r));
+	for (;; size /= 2) {
+		Buffer b;
+		b.size = size;
+		VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+		bci.size = size;
+		bci.usage = usage;
+		VK_CHECK(vkCreateBuffer(g_gpu.device, &bci, nullptr, &b.buf));
+		VkMemoryRequirements req;
+		vkGetBufferMemoryRequirements(g_gpu.device, b.buf, &req);
+		VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+		dedicated.buffer = b.buf;
+		VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+		mai.allocationSize = req.size;
+		for (VkMemoryPropertyFlags w : {want | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, want}) {
+			for (u32 i = 0; i < props.memoryTypeCount && r != VK_SUCCESS; i++) {
+				VkMemoryPropertyFlags f = props.memoryTypes[i].propertyFlags;
+				if (!(req.memoryTypeBits & (1u << i)) || (f & w) != w) continue;
+				if (w == want && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) continue;   // tried in the first pass
+				mai.memoryTypeIndex = i;
+				for (bool ded : {false, true}) {
+					mai.pNext = ded ? &dedicated : nullptr;
+					r = vkAllocateMemory(g_gpu.device, &mai, nullptr, &b.mem);
+					if (r == VK_SUCCESS) {
+						if (ded || size != asked)
+							LOG_INFO("vulkan: %llu MB host buffer in memory type %u%s", (unsigned long long)(size >> 20), i,
+							         ded ? " (dedicated)" : "");
+						break;
+					}
+					LOG_WARN("vulkan: %llu MB host buffer in memory type %u (flags 0x%x%s) failed (%d)",
+					         (unsigned long long)(size >> 20), i, f, ded ? ", dedicated" : "", int(r));
+				}
+			}
 		}
+		if (r == VK_SUCCESS) {
+			VK_CHECK(vkBindBufferMemory(g_gpu.device, b.buf, b.mem, 0));
+			VK_CHECK(vkMapMemory(g_gpu.device, b.mem, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&b.ptr)));
+			return b;
+		}
+		vkDestroyBuffer(g_gpu.device, b.buf, nullptr);
+		if (size / 2 < min_size)
+			fatal("vulkan: couldn't allocate a host-visible buffer of %llu MB or more in any memory type "
+			      "(last error %d). GPU: %s; memory types (index:flags/heap): %s",
+			      (unsigned long long)(min_size >> 20), int(r), gpu.deviceName, memory_types_text().c_str());
 	}
-	if (r != VK_SUCCESS)
-		fatal("vulkan: couldn't allocate a %llu MB host-visible buffer in any memory type (last error %d)",
-		      (unsigned long long)(req.size >> 20), int(r));
-	VK_CHECK(vkBindBufferMemory(g_gpu.device, b.buf, b.mem, 0));
-	VK_CHECK(vkMapMemory(g_gpu.device, b.mem, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&b.ptr)));
-	return b;
 }
 
 // The current submission's streaming buffer for vertices, indices, uniforms and uploads.
@@ -147,6 +185,10 @@ struct Ring {
 } g_ring;
 u64 g_ring_generation = 1;   // bumped whenever a different or recycled ring becomes current
 constexpr VkDeviceSize RING_SIZE = 32ull << 20;
+// The smallest ring any submission got: RING_SIZE, unless the driver refused that (make_host_buffer
+// halves down to RING_SIZE_MIN). Big uploads (render targets, mipmapped textures) need a few MB.
+constexpr VkDeviceSize RING_SIZE_MIN = 8ull << 20;
+VkDeviceSize g_ring_size = RING_SIZE;
 
 struct Submission {
 	VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -1178,7 +1220,7 @@ void draw() {
 
 	// Everything this draw allocates must survive until it is recorded: recycle
 	// the streaming buffer and descriptor pool up front if they are getting full.
-	if (g_desc_used >= DESC_POOL_SETS || g_ring.offset > RING_SIZE * 3 / 4) submit(false);
+	if (g_desc_used >= DESC_POOL_SETS || g_ring.offset > g_ring.b.size * 3 / 4) submit(false);
 
 	// textures (uploads and layout changes must happen outside the pass)
 	VkImageView views[shader::MAX_TEXTURE_UNITS];
@@ -1439,6 +1481,22 @@ void init() {
 		for (u32 i = 0; i < mp.memoryTypeCount; i++)
 			LOG_INFO("vulkan: memory type %u: heap %u, flags 0x%x", i, mp.memoryTypes[i].heapIndex,
 			         mp.memoryTypes[i].propertyFlags);
+		// what each heap may still use, where the driver says (VK_EXT_memory_budget, query only)
+		u32 n = 0;
+		vkEnumerateDeviceExtensionProperties(g_gpu.physical, nullptr, &n, nullptr);
+		std::vector<VkExtensionProperties> exts(n);
+		vkEnumerateDeviceExtensionProperties(g_gpu.physical, nullptr, &n, exts.data());
+		bool budget = false;
+		for (const VkExtensionProperties& e : exts) budget |= std::strcmp(e.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0;
+		if (budget) {
+			VkPhysicalDeviceMemoryBudgetPropertiesEXT mb{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+			VkPhysicalDeviceMemoryProperties2 mp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+			mp2.pNext = &mb;
+			vkGetPhysicalDeviceMemoryProperties2(g_gpu.physical, &mp2);
+			for (u32 i = 0; i < mp.memoryHeapCount; i++)
+				LOG_INFO("vulkan: memory heap %u budget %llu MB, in use %llu MB", i,
+				         (unsigned long long)(mb.heapBudget[i] >> 20), (unsigned long long)(mb.heapUsage[i] >> 20));
+		}
 	}
 
 	VkPhysicalDeviceProperties props;
@@ -1491,9 +1549,11 @@ void init() {
 		VK_CHECK(vkAllocateCommandBuffers(g_gpu.device, &cai, &sub.cmd));
 		VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
 		VK_CHECK(vkCreateFence(g_gpu.device, &fci, nullptr, &sub.fence));
-		sub.ring = make_host_buffer(RING_SIZE, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-		                                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-		                                           VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+		sub.ring = make_host_buffer(g_ring_size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+		                                             VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+		                                             VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+		                            RING_SIZE_MIN);
+		g_ring_size = sub.ring.size;   // later rings ask for no more than this one got
 		VK_CHECK(vkCreateDescriptorPool(g_gpu.device, &dpci, nullptr, &sub.desc_pool));
 	}
 	use_submission(0);
@@ -1612,7 +1672,7 @@ bool read_scaled(u32 ea, u32 w, u32 h, std::vector<u32>& out, u32& out_w, u32& o
 	out_w = host_edge(std::min(w * rt.aa_x, rt.guest_w), rt.guest_w, rt.image.width);
 	out_h = host_edge(std::min(h * rt.aa_y, rt.guest_h), rt.guest_h, rt.image.height);
 	VkDeviceSize size = VkDeviceSize(out_w) * out_h * 4;
-	if (size > RING_SIZE) return false;
+	if (size > g_ring_size) return false;
 	VkDeviceSize off = ring_alloc(size, 16);
 	end_rendering();
 	ensure_recording();

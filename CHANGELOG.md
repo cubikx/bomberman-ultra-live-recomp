@@ -73,8 +73,9 @@ were committed.
   (it can block the unsigned exe the build makes on your PC).
 - Starting on a GPU whose driver refuses the renderer's preferred CPU-readable memory (seen on
   Snapdragon X / Adreno with the ARM64 build) failed with `vkAllocateMemory ... failed (-3)`. The
-  renderer now tries every suitable memory type before giving up, and the log lists the GPU's
-  memory heaps and types.
+  renderer now tries every suitable memory type, as a dedicated allocation too, and then smaller
+  streaming buffers (down to 8 MB) before giving up. The log lists the GPU's memory heaps, types and
+  budget, and the error message names the GPU and its memory types.
 - The renderer now turns on Vulkan's BC texture support (`textureCompressionBC`), which the game's
   compressed textures need. It always worked on desktop drivers; a GPU without it now gets a clear
   message at start instead of undefined behaviour.
