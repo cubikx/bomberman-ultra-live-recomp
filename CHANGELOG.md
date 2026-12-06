@@ -69,6 +69,10 @@ were committed.
     trap, and keep playing while their mines wait to be stepped on.
 
 ### Fixed
+- Starting on a GPU whose driver refuses the renderer's preferred CPU-readable memory (seen on
+  Snapdragon X / Adreno with the ARM64 build) failed with `vkAllocateMemory ... failed (-3)`. The
+  renderer now tries every suitable memory type before giving up, and the log lists the GPU's
+  memory heaps and types.
 - The renderer now turns on Vulkan's BC texture support (`textureCompressionBC`), which the game's
   compressed textures need. It always worked on desktop drivers; a GPU without it now gets a clear
   message at start instead of undefined behaviour.

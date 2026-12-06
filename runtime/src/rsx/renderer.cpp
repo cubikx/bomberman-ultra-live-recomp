@@ -113,11 +113,28 @@ Buffer make_host_buffer(VkDeviceSize size, VkBufferUsageFlags usage) {
 	vkGetBufferMemoryRequirements(g_gpu.device, b.buf, &req);
 	VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
 	mai.allocationSize = req.size;
-	// cached if possible: readbacks are read by the CPU, and uncached reads are very slow
-	mai.memoryTypeIndex = find_memory(req.memoryTypeBits,
-	                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-	                                  VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
-	VK_CHECK(vkAllocateMemory(g_gpu.device, &mai, nullptr, &b.mem));
+	// Cached if possible: readbacks are read by the CPU, and uncached reads are very slow. Every
+	// host-visible, coherent type is tried in that order, since a driver can refuse one: Adreno's
+	// Windows driver failed this with VK_ERROR_INITIALIZATION_FAILED (on its cached type?).
+	constexpr VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+	VkPhysicalDeviceMemoryProperties props;
+	vkGetPhysicalDeviceMemoryProperties(g_gpu.physical, &props);
+	VkResult r = VK_ERROR_UNKNOWN;
+	for (VkMemoryPropertyFlags w : {want | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, want}) {
+		for (u32 i = 0; i < props.memoryTypeCount && r != VK_SUCCESS; i++) {
+			VkMemoryPropertyFlags f = props.memoryTypes[i].propertyFlags;
+			if (!(req.memoryTypeBits & (1u << i)) || (f & w) != w) continue;
+			if (w == want && (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) continue;   // tried in the first pass
+			mai.memoryTypeIndex = i;
+			r = vkAllocateMemory(g_gpu.device, &mai, nullptr, &b.mem);
+			if (r != VK_SUCCESS)
+				LOG_WARN("vulkan: %llu MB host buffer in memory type %u (flags 0x%x) failed (%d), trying the next",
+				         (unsigned long long)(req.size >> 20), i, f, int(r));
+		}
+	}
+	if (r != VK_SUCCESS)
+		fatal("vulkan: couldn't allocate a %llu MB host-visible buffer in any memory type (last error %d)",
+		      (unsigned long long)(req.size >> 20), int(r));
 	VK_CHECK(vkBindBufferMemory(g_gpu.device, b.buf, b.mem, 0));
 	VK_CHECK(vkMapMemory(g_gpu.device, b.mem, 0, VK_WHOLE_SIZE, 0, reinterpret_cast<void**>(&b.ptr)));
 	return b;
@@ -1411,6 +1428,18 @@ void init() {
 	pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
 	pci.queueFamilyIndex = g_gpu.queue_family;
 	VK_CHECK(vkCreateCommandPool(g_gpu.device, &pci, nullptr, &g_pool));
+
+	// for reports from other GPUs: the memory heaps and types allocations choose from
+	{
+		VkPhysicalDeviceMemoryProperties mp;
+		vkGetPhysicalDeviceMemoryProperties(g_gpu.physical, &mp);
+		for (u32 i = 0; i < mp.memoryHeapCount; i++)
+			LOG_INFO("vulkan: memory heap %u: %llu MB, flags 0x%x", i, (unsigned long long)(mp.memoryHeaps[i].size >> 20),
+			         mp.memoryHeaps[i].flags);
+		for (u32 i = 0; i < mp.memoryTypeCount; i++)
+			LOG_INFO("vulkan: memory type %u: heap %u, flags 0x%x", i, mp.memoryTypes[i].heapIndex,
+			         mp.memoryTypes[i].propertyFlags);
+	}
 
 	VkPhysicalDeviceProperties props;
 	vkGetPhysicalDeviceProperties(g_gpu.physical, &props);
