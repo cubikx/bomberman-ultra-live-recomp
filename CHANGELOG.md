@@ -6,8 +6,8 @@ were committed.
 ## 2026-12-05
 
 ### Added
-- Customize Bomberman shows the costume pieces you picked up since starting the game at the
-  top left of the screen, each with a NEW tag, so you no longer have to scroll through the
+- Customize Bomberman screen: the costume pieces you picked up since starting the game are
+  shown at the top left, each with a NEW tag, so you no longer have to scroll through the
   head, face and body lists to find them. Up to 6 (at most 3 from each list); each profile and
   each controller's guest has its own. `show_new_costumes = off` in `settings.ini` (or New
   costume pieces: Original in RecompLauncher) keeps the original screen. An existing
@@ -20,16 +20,6 @@ were committed.
 - `render_scale` takes steps of 0.5 from 1 to 4, so `render_scale = 1.5` renders at 1920x1080: sharper
   than 720p on a 1080p screen, and lighter than `2` on integrated graphics. RecompLauncher's
   Resolution setting has a new 1080p choice. Whole scales look the same as before.
-
-### Changed
-- `render_scale = auto` now picks steps of 0.5 too: 1.5 (1920x1080) on a 1080p display instead of
-  2, so it no longer renders more than the screen shows. 1440p still gets 2 and 4K 3; displays in
-  between can now get 2.5 or 3.5 (a 1600-pixel-tall screen gets 2.5 instead of 3).
-- Windows on ARM64 builds (for example Snapdragon X laptops): `build.cmd Release arm64` makes a
-  native ARM64 `bomberman.exe` in `build\clang-Release-arm64`, on an ARM64 PC or cross-compiled on
-  an x64 PC. It needs Visual Studio's "MSVC ARM64 build tools" component
-  (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`). Not yet tested on ARM64 hardware. The x64
-  build is unchanged, and RecompLauncher / `BombermanUltraLive.bat` still build x64.
 - RecompLauncher support (`recomplauncher.json`): install the port from RecompLauncher, pick your
   `NPUB30051` folder (and optionally your Xbox 360 folder), and it decrypts `EBOOT.BIN` with
   RPCS3, installs any missing build tools, builds the game on your PC and starts it. You no longer
@@ -41,8 +31,6 @@ were committed.
   `--install-tools`), then plain `BombermanUltraLive.bat`
   to play. It builds into `recompdata\` and keeps the game's output in `recompdata\logs\`. The
   README's step-by-step setup still works as before.
-- `tools/release/make_release.ps1` packs a release zip from the committed project, for anyone making
-  their own release.
 - Setting up (RecompLauncher or `BombermanUltraLive.bat --prepare`) takes the game's PSN package
   (`.pkg`) as well as an installed `NPUB30051` folder. It's installed and decrypted with the latest
   RPCS3, downloaded just for this and deleted afterwards, so your own RPCS3 is never used or
@@ -50,13 +38,25 @@ were committed.
 - `log_file` in `settings.ini` (Log file on the game's page in RecompLauncher): `on` writes the
   game's messages to `logs\bomberman.log` and keeps the last five. Off by default; `--log <file>`
   says where the file goes.
+- `tools/release/make_release.ps1` packs a release zip from the committed project, for anyone making
+  their own release.
+- Windows on ARM64 builds (for example Snapdragon X laptops): `build.cmd Release arm64` makes a
+  native ARM64 `bomberman.exe` in `build\clang-Release-arm64`, on an ARM64 PC or cross-compiled on
+  an x64 PC. It needs Visual Studio's "MSVC ARM64 build tools" component
+  (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`). Not yet tested on ARM64 hardware. The x64
+  build is unchanged, and RecompLauncher / `BombermanUltraLive.bat` still build x64.
+- README troubleshooting: what to do when Windows' Smart App Control blocks `bomberman.exe`
+  (it can block the unsigned exe the build makes on your PC).
+
+### Changed
+- `render_scale = auto` now picks steps of 0.5 too: 1.5 (1920x1080) on a 1080p display instead of
+  2, so it no longer renders more than the screen shows. 1440p still gets 2 and 4K 3; displays in
+  between can now get 2.5 or 3.5 (a 1600-pixel-tall screen gets 2.5 instead of 3).
 - A quieter console and log file: the smart CPU players' per-event notes (knockouts, getting
   caught by fire, bomb types) only show with `BOT_LOG=1`, and each bot's end-of-round summary still
   shows. The SPU job traces at startup only show with `SPURS_LOG=1`. The renderer's frame-rate line
   comes every 30 seconds instead of every 5. A message the game itself keeps repeating, such as its
   network retry when there is no PSN, shows three times and is then hidden.
-
-### Changed
 - Bomberman LIVE files: `make_live.py` (and the RecompLauncher setup) now take the Xbox 360
   `default.xex` as it comes and decrypt it themselves, so there's no xextool step. A
   `default_dec.xex` you made before still works. They also take the game's Xbox Live Arcade
@@ -78,12 +78,10 @@ were committed.
     break blocks, explore, or wander, and in a tight space they wait in place instead of pacing.
   - Carrying land mines, they lay them where others walk, keep their last bomb slot for a better
     trap, and keep playing while their mines wait to be stepped on.
-
-### Fixed
 - The README notes that the smarter CPU players are ongoing development: they are still being
   tuned, so how they play will keep changing between releases.
-- README troubleshooting: what to do when Windows' Smart App Control blocks `bomberman.exe`
-  (it can block the unsigned exe the build makes on your PC).
+
+### Fixed
 - Starting on a GPU whose driver refuses the renderer's preferred CPU-readable memory (seen on
   Snapdragon X / Adreno with the ARM64 build) failed with `vkAllocateMemory ... failed (-3)`. The
   renderer now tries every suitable memory type, as a dedicated allocation too, and then smaller

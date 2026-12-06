@@ -50,8 +50,8 @@ The switches named below are in `user\settings\settings.ini`.
 **Additional Features**
 - Costume pickups no longer get skipped when their spot is covered by a block
   (`aggressive_costume_spawns`).
-- Customize Bomberman shows the costume pieces you picked up this session at the top left,
-  each with a NEW tag (`show_new_costumes`).
+- Customize Bomberman screen: the costume pieces you picked up this session are shown at the
+  top left, each with a NEW tag (`show_new_costumes`).
 - Xbox, PlayStation and other SDL-supported controllers, or the keyboard (`keyboard`).
 - Quit from a controller: hold L2 + R2 + Select + Start for 1 second, then confirm (`exit_combo`).
 - No "not connected to PSN" popup on Player Select.
