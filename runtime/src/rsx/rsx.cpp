@@ -157,7 +157,7 @@ void flip(PPUContext& ctx, u32 id) {
 	static const auto start = steady_clock::now();
 	static auto last_log = start;
 	static u64 last_n = 0;
-	if (n == 1 || n % 300 == 0) {
+	if (n == 1 || n % 1800 == 0) {   // every ~30 s
 		auto now = steady_clock::now();
 		double secs = duration<double>(now - last_log).count();
 		double frames = double(n - last_n);

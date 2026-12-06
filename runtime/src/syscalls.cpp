@@ -3,7 +3,10 @@
 #include <condition_variable>
 #include <deque>
 #include <fstream>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <unordered_map>
 
 #include "objects.h"
 
@@ -180,10 +183,24 @@ void sys_memory_container_create(PPUContext& ctx) {
 }
 
 // --- misc -----------------------------------------------------------------------
+// The game's own console output. A message it keeps repeating (a failed network retry
+// prints every few seconds) is shown TTY_REPEATS times, then hidden.
+constexpr int TTY_REPEATS = 3;
 void sys_tty_write(PPUContext& ctx) {
 	u32 len = arg32(ctx, 2);
-	std::fwrite(vm_ptr(arg32(ctx, 1)), 1, len, stdout);
-	std::fflush(stdout);
+	{
+		static std::mutex m;
+		static std::unordered_map<std::string, int> seen;
+		std::string text(reinterpret_cast<const char*>(vm_ptr(arg32(ctx, 1))), len);
+		std::lock_guard lock(m);
+		bool blank = text.find_first_not_of(" \t\r\n") == std::string::npos;
+		int n = blank || seen.size() >= 4096 ? 1 : ++seen[text];
+		if (n <= TTY_REPEATS) {
+			std::fwrite(text.data(), 1, text.size(), stdout);
+			if (n == TTY_REPEATS) std::fputs("(the game repeats the line above; further repeats hidden)\n", stdout);
+			std::fflush(stdout);
+		}
+	}
 	if (arg32(ctx, 3)) st32(arg32(ctx, 3), len);
 	ret(ctx, CELL_OK);
 }

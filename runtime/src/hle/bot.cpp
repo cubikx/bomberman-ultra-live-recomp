@@ -329,7 +329,7 @@ bool read_world(World& w) {
 			if (classes[i] == cls) break;
 			if (!classes[i]) {
 				classes[i] = cls;
-				LOG_INFO("bot: bomb class 0x%08x (owner's bomb kind %u, +69 %u)", cls, kind, ld8(o + 69));
+				if (g_log) LOG_INFO("bot: bomb class 0x%08x (owner's bomb kind %u, +69 %u)", cls, kind, ld8(o + 69));
 				break;
 			}
 		}
@@ -1177,19 +1177,19 @@ void think(Bot& b, const World& w) {
 	if (!me) {   // out of the match
 		if (b.last_x >= 0) {
 			int x = int(std::lround(b.last_x)), z = int(std::lround(b.last_z));
-			LOG_INFO("bot %u: out at (%d,%d) [%.2f,%.2f], tick %d%s; was: %s; danger here was %s", b.player, x, z, b.last_x,
+			if (g_log) LOG_INFO("bot %u: out at (%d,%d) [%.2f,%.2f], tick %d%s; was: %s; danger here was %s", b.player, x, z, b.last_x,
 			         b.last_z, w.tick, w.flame[idx(x, z)] ? " (in a blast)" : "", b.last_plan.c_str(),
 			         b.last_danger.c_str());
 			log_stats(b, "knocked out");
-			for (u32 o = ld32(w.game + 484), n = 0; o && n < 64; o = ld32(o + 8), n++)
+			for (u32 o = ld32(w.game + 484), n = 0; g_log && o && n < 64; o = ld32(o + 8), n++)
 				if (std::abs(tile_of(ld32(o + 20)) - x) + std::abs(tile_of(ld32(o + 28)) - z) <= 6)
 					LOG_INFO("bot %u:   bomb obj class 0x%08x at (%d,%d) range %u owner %u +69 %u", b.player, ld32(o),
 					         tile_of(ld32(o + 20)), tile_of(ld32(o + 28)), ld8(o + 59), ld8(o + 60) >> 4, ld8(o + 69));
 			std::string fl;
-			for (int zz = std::max(0, z - 3); zz <= std::min(H - 1, z + 3); zz++)
+			for (int zz = std::max(0, z - 3); g_log && zz <= std::min(H - 1, z + 3); zz++)
 				for (int xx = std::max(0, x - 3); xx <= std::min(W - 1, x + 3); xx++)
 					if (w.flame[idx(xx, zz)]) fl += std::format(" ({},{})", xx, zz);
-			LOG_INFO("bot %u:   flames near:%s (frame %llu)", b.player, fl.c_str(), (unsigned long long)rsx::frames());
+			if (g_log) LOG_INFO("bot %u:   flames near:%s (frame %llu)", b.player, fl.c_str(), (unsigned long long)rsx::frames());
 			g_knockout_frames.push_back(rsx::frames());
 			b.last_x = -1;
 		}
@@ -1231,7 +1231,7 @@ void think(Bot& b, const World& w) {
 				bombs += std::format(" ({},{}) r{} p{} in {}", m.x, m.z, m.range, m.owner, m.at);
 		int lost = int(std::count_if(b.noticed.begin(), b.noticed.end(), [](const Bot::Noticed& n) { return !n.tracked; }));
 		if (lost) b.stats.burnt_lost++;
-		LOG_INFO("bot %u: caught by fire at [%.2f,%.2f] tick %d; was: %s; danger was %s; bombs:%s; lost track of %d", b.player,
+		if (g_log) LOG_INFO("bot %u: caught by fire at [%.2f,%.2f] tick %d; was: %s; danger was %s; bombs:%s; lost track of %d", b.player,
 		         me->x, me->z, w.tick, b.last_plan.c_str(), b.last_danger.c_str(), bombs.c_str(), lost);
 		g_knockout_frames.push_back(rsx::frames());
 	}

@@ -44,6 +44,11 @@ were committed.
 - `log_file` in `settings.ini` (Log file on the game's page in RecompLauncher): `on` writes the
   game's messages to `logs\bomberman.log` and keeps the last five. Off by default; `--log <file>`
   says where the file goes.
+- A quieter console and log file: the smart CPU players' per-event notes (knockouts, getting
+  caught by fire, bomb types) only show with `BOT_LOG=1`, and each bot's end-of-round summary still
+  shows. The SPU job traces at startup only show with `SPURS_LOG=1`. The renderer's frame-rate line
+  comes every 30 seconds instead of every 5. A message the game itself keeps repeating, such as its
+  network retry when there is no PSN, shows three times and is then hidden.
 
 ### Changed
 - Bomberman LIVE files: `make_live.py` (and the RecompLauncher setup) now take the Xbox 360

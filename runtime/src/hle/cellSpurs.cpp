@@ -3,6 +3,7 @@
 // The real SPURS kernel and job manager are SPU programs in the system
 // firmware; here the job manager is host code. A job chain runs synchronously
 // when the game starts it, which preserves the ordering the game relies on.
+#include <cstdlib>
 #include <chrono>
 #include <map>
 #include <memory>
@@ -51,6 +52,12 @@ struct JobHeader {
 	}
 };
 
+// SPURS_LOG=1: trace the first job chain runs and jobs (headers, descriptors, DMA, timing)
+const bool g_spurs_log = [] {
+	const char* e = std::getenv("SPURS_LOG");
+	return e && *e == '1';
+}();
+
 thread_local std::unique_ptr<spu::SPU> t_spu;
 u64 g_jobs_run = 0;
 
@@ -68,7 +75,7 @@ bool run_job(u32 desc) {
 	spu::SPU& s = *t_spu;
 	JobHeader h = JobHeader::read(desc);
 	static int traced = 0;
-	bool trace = traced++ < 4;
+	bool trace = g_spurs_log && traced++ < 4;
 	if (trace) {
 		LOG_INFO("spurs: job 0x%08x header: binary 0x%08x/%u, dma list %u bytes, in %u out %u stack %u scratch %u inout %u",
 		         desc, h.ea_binary, h.size_binary, h.size_dma_list, h.size_in, h.size_out, h.size_stack,
@@ -93,7 +100,7 @@ bool run_job(u32 desc) {
 		static bool noted = false;
 		if (!noted) {
 			noted = true;
-			LOG_INFO("spurs: skipping SPURS-internal job binary 0x%08x (%u bytes)", h.ea_binary, h.size_binary);
+			if (g_spurs_log) LOG_INFO("spurs: skipping SPURS-internal job binary 0x%08x (%u bytes)", h.ea_binary, h.size_binary);
 		}
 		return true;
 	}
@@ -128,7 +135,7 @@ bool run_job(u32 desc) {
 	}
 
 	static int logged = 0;
-	if (n_elems && elems[0].size && logged++ < 2) {
+	if (g_spurs_log && n_elems && elems[0].size && logged++ < 2) {
 		u32 total = 0;
 		for (auto& e : elems) total += e.size;
 		LOG_INFO("spurs: job 0x%08x: %u DMA elements, %u bytes (descriptor says in %u, out %u, scratch %u)", desc,
@@ -157,7 +164,7 @@ bool run_job(u32 desc) {
 	spu::StopReason why = spu::run_program(s, h.ea_binary, h.size_binary, LS_BINARY, &code, 5'000'000);
 	double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 	static int timed = 0;
-	if (timed++ < 6)
+	if (g_spurs_log && timed++ < 6)
 		LOG_INFO("spurs: job 0x%08x ran %llu instructions in %.2f ms", desc, (unsigned long long)s.executed, ms);
 	if (why == spu::StopReason::error && s.executed >= 5'000'000) {
 		std::map<u32, int> hot;
@@ -256,10 +263,11 @@ HLE_FUNC(cellSpurs, cellSpursRunJobChain) {
 		entry = it != g_chain_entry.end() ? it->second : g_last_entry;
 	}
 	static u64 runs = 0;
-	if (++runs == 1 || runs % 3000 == 0)
+	++runs;
+	if (g_spurs_log && (runs == 1 || runs % 3000 == 0))
 		LOG_INFO("spurs: job chain run #%llu (%llu jobs executed so far)", (unsigned long long)runs,
 		         (unsigned long long)g_jobs_run);
-	if (entry) run_chain(entry, runs <= 2);
+	if (entry) run_chain(entry, g_spurs_log && runs <= 2);
 	ret(ctx, CELL_OK);
 }
 
