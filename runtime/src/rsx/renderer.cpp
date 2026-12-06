@@ -1403,9 +1403,10 @@ void draw() {
 
 void init() {
 	g_gpu = video::gpu();
-	// auto: the smallest whole scale whose height covers the largest display (1080p: 2, 4K: 3)
+	// auto: the smallest scale (in steps of 0.5) whose height covers the largest display
+	// (1080p: 1.5, 1440p: 2, 4K: 3)
 	g_res_halves = config::get().render_scale_halves;
-	if (!g_res_halves) g_res_halves = 2 * std::clamp((video::display_height() + 719) / 720, 1u, 4u);
+	if (!g_res_halves) g_res_halves = std::clamp((video::display_height() * 2 + 719) / 720, 2u, 8u);
 	VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
 	pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
 	pci.queueFamilyIndex = g_gpu.queue_family;

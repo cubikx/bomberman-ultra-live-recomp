@@ -8,7 +8,12 @@ were committed.
 ### Added
 - `render_scale` takes steps of 0.5 from 1 to 4, so `render_scale = 1.5` renders at 1920x1080: sharper
   than 720p on a 1080p screen, and lighter than `2` on integrated graphics. RecompLauncher's
-  Resolution setting has a new 1080p choice. Whole scales and `auto` look the same as before.
+  Resolution setting has a new 1080p choice. Whole scales look the same as before.
+
+### Changed
+- `render_scale = auto` now picks steps of 0.5 too: 1.5 (1920x1080) on a 1080p display instead of
+  2, so it no longer renders more than the screen shows. 1440p still gets 2 and 4K 3; displays in
+  between can now get 2.5 or 3.5 (a 1600-pixel-tall screen gets 2.5 instead of 3).
 - Windows on ARM64 builds (for example Snapdragon X laptops): `build.cmd Release arm64` makes a
   native ARM64 `bomberman.exe` in `build\clang-Release-arm64`, on an ARM64 PC or cross-compiled on
   an x64 PC. It needs Visual Studio's "MSVC ARM64 build tools" component

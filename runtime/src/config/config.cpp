@@ -52,7 +52,7 @@ aggressive_costume_spawns = on
 cpu_ai = smart
 )"},
 	{"render_scale", R"(# Render resolution, as a multiple of the game's own 1280x720 (1 to 4, in steps of 0.5):
-#   auto - enough for the largest connected display (1080p and 1440p: 2, 4K: 3)
+#   auto - enough for the largest connected display (1080p: 1.5, 1440p: 2, 4K: 3)
 #   1    - 1280x720, as on the PS3 (default)
 #   1.5  - 1920x1080
 #   2    - 2560x1440
