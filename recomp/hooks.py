@@ -69,4 +69,13 @@ CALL_HOOKS = {
     # CPU player constructor sub_00058A20(obj, player, difficulty); with cpu_ai = smart the
     # player is made a human-class player on a free pad port that the bot drives.
     0x5236C: "hook_cpu_player",
+    # New costume pieces strip on Customize Bomberman (runtime/src/profiles/new_parts.cpp,
+    # settings.ini [game] show_new_costumes): Customize's per-frame update (its call of the
+    # scenes' common update sub_000E4E80), and in the parts renderer sub_00062478 its three
+    # per-cell viewports (sub_000A0798) and its clear (sub_0009EE18).
+    0x10F2E4: "hook_customize_update",
+    0x62844: "hook_parts_viewport",
+    0x629B0: "hook_parts_viewport",
+    0x62B88: "hook_parts_viewport",
+    0x625B8: "hook_parts_clear",
 }

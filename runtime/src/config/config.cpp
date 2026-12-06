@@ -44,6 +44,12 @@ presentation = ultra
 #   off - as in the original game
 aggressive_costume_spawns = on
 )"},
+	{"show_new_costumes", R"(# Customize Bomberman: the costume pieces you picked up since starting the game, shown
+# at the top left of the screen with a NEW tag (up to 6, at most 3 from each list).
+#   on  - show them (default)
+#   off - as in the original game
+show_new_costumes = on
+)"},
 	{"cpu_ai", R"(# Computer players:
 #   smart    - plan their moves: escape blasts, bomb blocks and players with a way out,
 #              collect power-ups; Easy / Normal / Hard set how far they see and how fast
@@ -137,6 +143,13 @@ bool apply(const std::string& key, const std::string& value, const std::filesyst
 		if (v == "on" || v == "true" || v == "1") g_settings.aggressive_costume_spawns = true;
 		else if (v == "off" || v == "false" || v == "0") g_settings.aggressive_costume_spawns = false;
 		else LOG_WARN("config: %s:%d: aggressive_costume_spawns must be on or off (got '%s')", file.string().c_str(), line, value.c_str());
+		return true;
+	}
+	if (key == "show_new_costumes") {
+		std::string v = lower(value);
+		if (v == "on" || v == "true" || v == "1") g_settings.show_new_costumes = true;
+		else if (v == "off" || v == "false" || v == "0") g_settings.show_new_costumes = false;
+		else LOG_WARN("config: %s:%d: show_new_costumes must be on or off (got '%s')", file.string().c_str(), line, value.c_str());
 		return true;
 	}
 	if (key == "cpu_ai") {

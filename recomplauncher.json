@@ -151,6 +151,17 @@
       "defaults": { "aggressive_costume_spawns": "on" }
     },
     {
+      "id": "new_costumes",
+      "label": "New costume pieces",
+      "group": "Game",
+      "help": "Customize Bomberman shows the pieces you picked up since starting the game, each with a NEW tag.",
+      "choices": [
+        { "label": "Show", "set": { "show_new_costumes": "on" } },
+        { "label": "Original", "set": { "show_new_costumes": "off" } }
+      ],
+      "defaults": { "show_new_costumes": "on" }
+    },
+    {
       "id": "keyboard",
       "label": "Keyboard as player 1",
       "group": "Controls",

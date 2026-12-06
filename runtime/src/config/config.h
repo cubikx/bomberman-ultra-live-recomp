@@ -27,6 +27,7 @@ enum class CpuAi {
 struct Settings {
 	Presentation presentation = Presentation::Ultra;
 	bool aggressive_costume_spawns = true;   // retry the costume (wardrobe) pickup until its tile is free
+	bool show_new_costumes = true;           // Customize Bomberman: strip of this session's new pieces
 	// multiple of the game's 1280x720 to render at, in halves (2 = 1x, 3 = 1.5x, up to 8 = 4x);
 	// 0 = auto (from the display)
 	uint32_t render_scale_halves = 2;

@@ -48,6 +48,8 @@ The switches named below are in `user\settings\settings.ini`.
 **Additional Features**
 - Costume pickups no longer get skipped when their spot is covered by a block
   (`aggressive_costume_spawns`).
+- Customize Bomberman shows the costume pieces you picked up this session at the top left,
+  each with a NEW tag (`show_new_costumes`).
 - Xbox, PlayStation and other SDL-supported controllers, or the keyboard (`keyboard`).
 - Quit from a controller: hold L2 + R2 + Select + Start for 1 second, then confirm (`exit_combo`).
 - No "not connected to PSN" popup on Player Select.
@@ -262,6 +264,13 @@ screen (the default; `fullscreen = off` starts in a 1280x720 window instead).
 into local matches of 2 minutes or more. The original game skips it whenever its spot is
 still covered by a block; this port keeps trying other spots
 (`aggressive_costume_spawns = on`). Set it to `off` for the original behaviour.
+
+**New costume pieces:** Customize Bomberman shows the pieces the player on that controller
+picked up since the game started, at the top left of the screen with a NEW tag under each,
+so you don't have to scroll through the head, face and body lists to find them. It shows up
+to 6 (at most 3 from each list) and only displays them: pick them in the lists as usual.
+Each profile (and each controller's guest) keeps its own list until you quit the game
+(`show_new_costumes = on`). Set it to `off` for the original screen.
 
 **Status bar:** in a match, the bar with the player heads, wins and clock sits higher than
 in the original game, so it no longer covers the top of the arena (`hud_raise = 36`, in

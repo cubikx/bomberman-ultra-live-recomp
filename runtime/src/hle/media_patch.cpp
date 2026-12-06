@@ -14,7 +14,10 @@
 #include <string>
 #include <vector>
 
+#include <stb_image.h>   // stbi_zlib_decode_noheader_buffer (raw deflate)
+
 #include "config/config.h"
+#include "profiles/new_parts.h"
 #include "runtime/kernel.h"
 
 namespace fs = std::filesystem;
@@ -22,6 +25,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char* SAVE_SCREEN = "SaveMatchScreen.xui";
+constexpr const char* CUSTOMIZE_SCREEN = "CustomizeCharacterScreen.xui";
 
 struct PatchFile {
 	std::string name, data;
@@ -51,9 +55,42 @@ void put32(std::string& s, u32 v) {
 u32 get16(const std::string& s, size_t o) { return u8(s[o]) | u32(u8(s[o + 1])) << 8; }
 u32 get32(const std::string& s, size_t o) { return get16(s, o) | get16(s, o + 2) << 16; }
 
-// The save scene from live/, and with presentation = live every other file there.
-std::vector<PatchFile> patch_files() {
+// One file of a zip (stored or deflated); empty if missing or unreadable.
+std::string read_entry(const fs::path& path, const std::string& want) {
+	std::ifstream in(path, std::ios::binary);
+	std::string zip((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+	size_t eocd = zip.size() >= 22 ? zip.size() - 22 : std::string::npos;
+	while (eocd != std::string::npos && get32(zip, eocd) != 0x06054b50) eocd = eocd ? eocd - 1 : std::string::npos;
+	if (eocd == std::string::npos) return {};
+	u32 entries = get16(zip, eocd + 10), p = get32(zip, eocd + 16);
+	for (u32 i = 0; i < entries && p + 46 <= zip.size(); i++) {
+		u32 name_len = get16(zip, p + 28);
+		if (zip.compare(p + 46, name_len, want) == 0) {
+			u32 method = get16(zip, p + 10), packed = get32(zip, p + 20), size = get32(zip, p + 24);
+			u32 local = get32(zip, p + 42);
+			if (local + 30 > zip.size()) return {};
+			u32 data = local + 30 + get16(zip, local + 26) + get16(zip, local + 28);
+			if (data + packed > zip.size()) return {};
+			if (method == 0) return zip.substr(data, size);
+			if (method != 8) return {};
+			std::string out(size, '\0');
+			int n = stbi_zlib_decode_noheader_buffer(out.data(), int(size), zip.data() + data, int(packed));
+			return n == int(size) ? out : std::string();
+		}
+		p += 46 + name_len + get16(zip, p + 30) + get16(zip, p + 32);
+	}
+	return {};
+}
+
+// The save scene from live/, and with presentation = live every other file there; and
+// with show_new_costumes the Customize scene with the new pieces strip added.
+std::vector<PatchFile> patch_files(const fs::path& original) {
 	std::vector<PatchFile> files;
+	if (config::get().show_new_costumes) {
+		std::string scene = new_parts::patch_scene(read_entry(original, CUSTOMIZE_SCREEN));
+		if (scene.empty()) LOG_WARN("media: %s not found or not as expected; no new costume pieces strip", CUSTOMIZE_SCREEN);
+		else files.push_back({CUSTOMIZE_SCREEN, scene});
+	}
 	bool all = config::get().presentation == config::Presentation::Live;
 	std::error_code ec;
 	size_t live = 0;
@@ -188,7 +225,7 @@ fs::path media_patched_zip(const fs::path& original) {
 	std::lock_guard g(lock);
 	if (!result.empty()) return result;
 	result = original;
-	std::vector<PatchFile> files = patch_files();
+	std::vector<PatchFile> files = patch_files(original);
 	if (files.empty()) return result;
 	fs::path out = g_paths.user / "cache" / "media.zip";
 	fs::path stamp_file = out;

@@ -1,5 +1,6 @@
 // Local player profiles (see profiles.h).
 #include "profiles/profiles.h"
+#include "profiles/new_parts.h"
 
 #include <algorithm>
 #include <array>
@@ -341,6 +342,9 @@ void game_thread_tick() {
 		LOG_INFO("profiles: slot %u now holds %s", slot + 1, want.empty() ? "the guest" : want.c_str());
 		g_slot_in_memory[slot] = want;
 	}
+	for (uint32_t slot = 0; slot < PROFILE_SLOTS; slot++)
+		new_parts::observe(slot, g_slot_in_memory[slot].empty() ? "guest " + std::to_string(slot + 1) : g_slot_in_memory[slot],
+		                   base + slot * u32(RECORD_SIZE));
 }
 
 } // namespace profiles

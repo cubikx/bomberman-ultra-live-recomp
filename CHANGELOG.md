@@ -6,6 +6,12 @@ were committed.
 ## 2026-12-05
 
 ### Added
+- Customize Bomberman shows the costume pieces you picked up since starting the game at the
+  top left of the screen, each with a NEW tag, so you no longer have to scroll through the
+  head, face and body lists to find them. Up to 6 (at most 3 from each list); each profile and
+  each controller's guest has its own. `show_new_costumes = off` in `settings.ini` (or New
+  costume pieces: Original in RecompLauncher) keeps the original screen. An existing
+  `settings.ini` gets the setting added on the next start.
 - The game now starts full screen, borderless at your display's resolution, so higher
   `render_scale` settings show their detail straight away. Set `fullscreen = off` in `settings.ini`
   (or Display: Window in RecompLauncher) to start in a 1280x720 window instead. F11 and Alt+Enter
