@@ -125,8 +125,6 @@ log has it), 2 a bad launch option, 120 not built yet.
 
 ## Not done yet
 
-- **Full screen in Big Picture mode:** the game has no setting or option for starting full screen,
-  so it can't follow `RECOMPLAUNCHER_MODE=bigpicture`.
 - **Looks** are off. They were blocked by starting through `BombermanUltraLive.bat`; now that the
   launcher starts `bomberman.exe` itself they could be tried (`looks` in `recomplauncher.json`).
 - **Linux / Steam Deck:** untested. The setup step needs Windows' build tools, so it won't work

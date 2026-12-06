@@ -6,6 +6,11 @@ were committed.
 ## 2026-12-05
 
 ### Added
+- The game now starts full screen, borderless at your display's resolution, so higher
+  `render_scale` settings show their detail straight away. Set `fullscreen = off` in `settings.ini`
+  (or Display: Window in RecompLauncher) to start in a 1280x720 window instead. F11 and Alt+Enter
+  still switch while playing. An existing `settings.ini` gets `fullscreen = on` added on the next
+  start. RecompLauncher's Big Picture mode always starts full screen.
 - `render_scale` takes steps of 0.5 from 1 to 4, so `render_scale = 1.5` renders at 1920x1080: sharper
   than 720p on a 1080p screen, and lighter than `2` on integrated graphics. RecompLauncher's
   Resolution setting has a new 1080p choice. Whole scales look the same as before.

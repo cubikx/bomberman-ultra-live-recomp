@@ -21,7 +21,7 @@ The switches named below are in `user\settings\settings.ini`.
 - Renders at up to 4x the PS3's 1280x720 (5120x2880). The default is the PS3's own resolution; raise
   it with `render_scale`, or set it to `auto` to pick a scale to suit your display.
 - Moves the match status bar up so it no longer covers the top of the arena (`hud_raise`).
-- Full screen on / off with F11 or Alt+Enter.
+- Starts full screen (`fullscreen = off` for a window); F11 or Alt+Enter switches while playing.
 
 **Player profiles**
 - Named profiles keep each person's costume and stats, and follow them to whichever controller
@@ -255,7 +255,8 @@ in `settings.ini`, from `1` to `4` in steps of `0.5`. The default, `1`, is the P
 (1920x1080) suits a 1080p screen or a laptop's integrated graphics; `2` to `4` are sharper and
 need a faster graphics card; `auto` picks the smallest scale that fills your largest display
 (1080p: `1.5`, 1440p: `2`, 4K: `3`). Restart the game
-after changing it.
+after changing it. The picture is scaled to the window, so higher scales show their detail full
+screen (the default; `fullscreen = off` starts in a 1280x720 window instead).
 
 **Costume pickups:** the wardrobe icon (it unlocks a costume piece) appears about a minute
 into local matches of 2 minutes or more. The original game skips it whenever its spot is

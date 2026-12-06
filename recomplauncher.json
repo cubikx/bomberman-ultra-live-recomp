@@ -96,6 +96,17 @@
       "defaults": { "render_scale": "1" }
     },
     {
+      "id": "fullscreen",
+      "label": "Display",
+      "group": "Video",
+      "help": "How the game opens. F11 or Alt+Enter switches between the two while playing. Big Picture mode always opens full screen.",
+      "choices": [
+        { "label": "Full screen", "set": { "fullscreen": "on" } },
+        { "label": "Window", "set": { "fullscreen": "off" } }
+      ],
+      "defaults": { "fullscreen": "on" }
+    },
+    {
       "id": "hud_raise",
       "label": "Status bar",
       "group": "Video",

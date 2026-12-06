@@ -30,6 +30,7 @@ struct Settings {
 	// multiple of the game's 1280x720 to render at, in halves (2 = 1x, 3 = 1.5x, up to 8 = 4x);
 	// 0 = auto (from the display)
 	uint32_t render_scale_halves = 2;
+	bool fullscreen = true;   // start full screen (borderless, the desktop's resolution); F11 still toggles
 	CpuAi cpu_ai = CpuAi::Smart;
 	uint32_t hud_raise = 36;     // pixels (of 720) to move the match status bar up; 0 = original
 	KeyboardMode keyboard = KeyboardMode::Auto;

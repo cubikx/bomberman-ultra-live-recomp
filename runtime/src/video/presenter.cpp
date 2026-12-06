@@ -14,6 +14,7 @@
 #include <mutex>
 #include <vector>
 
+#include "config/config.h"
 #include "input/input.h"
 #include "runtime/kernel.h"
 #include "ui/overlay.h"
@@ -444,6 +445,12 @@ bool init(const char* title, int width, int height) {
 	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
 	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
 	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+	// settings.ini fullscreen: borderless at the desktop's resolution (no display mode change),
+	// the same full screen F11 toggles; leaving it gives the window size above. RecompLauncher's
+	// Big Picture mode always starts full screen; the VIDEO_MINIMIZED test runs never do.
+	const char* mode = std::getenv("RECOMPLAUNCHER_MODE");
+	bool fullscreen = (config::get().fullscreen || (mode && std::strcmp(mode, "bigpicture") == 0)) && !env_flag("VIDEO_MINIMIZED");
+	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, fullscreen);
 	g_window = SDL_CreateWindowWithProperties(props);
 	SDL_DestroyProperties(props);
 	if (!g_window) fatal("SDL_CreateWindow: %s", SDL_GetError());

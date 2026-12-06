@@ -62,6 +62,12 @@ cpu_ai = smart
 # graphics card.
 render_scale = 1
 )"},
+	{"fullscreen", R"(# Start full screen:
+#   on  - full screen at the display's own resolution (default)
+#   off - in a 1280x720 window
+# F11 or Alt+Enter switches between the two while playing.
+fullscreen = on
+)"},
 	{"hud_raise", R"(# Match status bar (player heads, wins, clock) at the top of the screen. In the
 # original game it covers the top edge of the arena; this moves it up by that many
 # pixels of 720 (0 to 48):
@@ -153,6 +159,13 @@ bool apply(const std::string& key, const std::string& value, const std::filesyst
 		if (v == "auto") g_settings.render_scale_halves = 0;
 		else if (halves) g_settings.render_scale_halves = halves;
 		else LOG_WARN("config: %s:%d: render_scale must be auto or 1 to 4 in steps of 0.5 (got '%s')", file.string().c_str(), line, value.c_str());
+		return true;
+	}
+	if (key == "fullscreen") {
+		std::string v = lower(value);
+		if (v == "on" || v == "true" || v == "1") g_settings.fullscreen = true;
+		else if (v == "off" || v == "false" || v == "0") g_settings.fullscreen = false;
+		else LOG_WARN("config: %s:%d: fullscreen must be on or off (got '%s')", file.string().c_str(), line, value.c_str());
 		return true;
 	}
 	if (key == "hud_raise") {
