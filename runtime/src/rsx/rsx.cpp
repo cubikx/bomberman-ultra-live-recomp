@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "../video/presenter.h"
-#include "../video/vblank.h"
 #include "regs.h"
 #include "renderer.h"
 
@@ -174,20 +173,14 @@ void flip(PPUContext& ctx, u32 id) {
 		last_n = n;
 	}
 	if (n == 600) log_method_census();
-	// Pace to the display's refresh when it runs at a multiple of 60 Hz (video/vblank.h),
-	// else to 59.94 Hz like the real display. The game asks for "hsync" flips (no vblank
-	// wait), but on the console the GPU itself kept it near 60 fps.
+	// Pace to 59.94 Hz like the real display. The game asks for "hsync" flips
+	// (no vblank wait), but on the console the GPU itself kept it near 60 fps.
 	// Debugging: RSX_UNTHROTTLED=1 skips the pacing to measure how fast frames can be made.
 	static const bool unthrottled = env_flag("RSX_UNTHROTTLED");
-	static u64 next_refresh = 0;
-	if (!unthrottled && vblank::pace(next_refresh)) {
-		next_vblank = steady_clock::now();   // the timer carries on from here if the display stops being followed
-	} else {
-		next_vblank += nanoseconds(16683350);
-		auto now = steady_clock::now();
-		if (next_vblank < now || unthrottled) next_vblank = now;
-		precise_sleep_until(next_vblank);
-	}
+	next_vblank += nanoseconds(16683350);
+	auto now = steady_clock::now();
+	if (next_vblank < now || unthrottled) next_vblank = now;
+	precise_sleep_until(next_vblank);
 	if (u32 handler = g_flip_handler.load()) {
 		ctx.r[3] = 1;   // head
 		call_guest_opd(ctx, handler);

@@ -405,12 +405,6 @@ exe, `game\` and `live\`, and leaves any `user\` there alone (the default folder
   Smart App Control has no way to allow a single program. To play, turn it off: Windows Security,
   App & browser control, Smart App Control settings, Off. On recent Windows 11 updates you can turn
   it back on later, but it will block new builds again.
-- **A frame doubles or skips now and then, although the game holds 60 fps**: on a 60 or 120 Hz
-  display the game waits for the display's refresh (`frame_pacing = auto`, the default), which
-  keeps every frame on screen for the same time. Displays at other rates (75, 144, 165 Hz) and
-  variable refresh use a 59.94 Hz timer instead, which can't line up exactly; setting the display
-  to 60 or 120 Hz helps there. `frame_pacing = timer` always uses the timer. Windows only: elsewhere
-  it is always the timer.
 - **Slow or stuttering on an older graphics card**: make sure `render_scale` is `1` in
   `user\settings\settings.ini`.
 - **Settings got messed up**: delete `user\settings\settings.ini`; it is recreated with the

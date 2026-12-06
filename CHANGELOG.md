@@ -69,12 +69,6 @@ were committed.
     trap, and keep playing while their mines wait to be stepped on.
 
 ### Fixed
-- Frames no longer double or skip now and then on 60 Hz and 120 Hz displays. The game used its
-  own 59.94 Hz timer, which slowly drifts against the display's refresh; it now waits for the
-  display's refresh instead (Windows; each frame is shown once at 60 Hz, twice at 120 Hz), so it
-  runs at the display's 60.00 Hz. Other refresh rates and variable refresh keep the timer. New
-  setting `frame_pacing = auto | timer` (RecompLauncher: Troubleshooting, Frame pacing) to go back
-  to the timer; an existing `settings.ini` gets `frame_pacing = auto` added.
 - README troubleshooting: what to do when Windows' Smart App Control blocks `bomberman.exe`
   (it can block the unsigned exe the build makes on your PC).
 - Starting on a GPU whose driver refuses the renderer's preferred CPU-readable memory (seen on
