@@ -43,4 +43,8 @@ void frame_image_ready();
 void run(const std::function<void()>& on_close);
 void quit();
 
+// --benchmark: shows the frame rate in the window title (and on the console every 5 s),
+// counting the frames `frames` reports.
+void show_fps(uint64_t (*frames)());
+
 } // namespace video

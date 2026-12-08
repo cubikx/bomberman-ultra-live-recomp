@@ -62,6 +62,31 @@ VkDescriptorPool g_desc_pool;   // the current submission's
 u32 g_desc_used = 0;
 constexpr u32 DESC_POOL_SETS = 4096;
 
+// Descriptor sets made in the current submission, by their textures. The pool is reset
+// with the submission, and so is this.
+struct SetKey {
+	VkImageView views[shader::MAX_TEXTURE_UNITS];
+	VkSampler samplers[shader::MAX_TEXTURE_UNITS];
+	bool operator==(const SetKey& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
+};
+struct SetKeyHash {
+	size_t operator()(const SetKey& k) const {
+		u64 h = 0xcbf29ce484222325ull;
+		const u64* w = reinterpret_cast<const u64*>(&k);
+		for (size_t i = 0; i < sizeof k / 8; i++) h = (h ^ w[i]) * 0x100000001b3ull;
+		return size_t(h ^ (h >> 32));
+	}
+};
+std::unordered_map<SetKey, VkDescriptorSet, SetKeyHash> g_set_cache;
+
+// What the current command buffer has bound, to skip binding it again.
+struct Bound {
+	VkPipeline pipeline = VK_NULL_HANDLE;
+	VkDescriptorSet set = VK_NULL_HANDLE;
+	u32 offsets[2] = {};
+};
+Bound g_bound;
+
 VkFormat g_depth24_format;
 
 // Render scale (settings.ini render_scale), in halves: 2 = 1x, 3 = 1.5x, ... 8 = 4x.
@@ -274,6 +299,7 @@ void ensure_recording() {
 	VK_CHECK(vkResetCommandBuffer(g_cmd, 0));
 	VK_CHECK(vkBeginCommandBuffer(g_cmd, &bi));
 	g_recording = true;
+	g_bound = {};
 	if (g_timestamp_ns) {
 		u32 q = g_subs[g_cur].query;
 		vkCmdResetQueryPool(g_cmd, g_timestamps, q, 2);
@@ -281,8 +307,11 @@ void ensure_recording() {
 	}
 }
 
+// Barriers can't be recorded inside a rendering pass, so this ends an open one; callers
+// that only might need a barrier leave the pass open until one is really recorded.
 void transition(Image& im, VkImageLayout to) {
 	if (im.layout == to) return;
+	end_rendering();
 	ensure_recording();
 	VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
 	b.oldLayout = im.layout;
@@ -339,6 +368,7 @@ void use_submission(u32 i) {
 	g_desc_pool = sub.desc_pool;
 	VK_CHECK(vkResetDescriptorPool(g_gpu.device, g_desc_pool, 0));
 	g_desc_used = 0;
+	g_set_cache.clear();
 }
 
 // Submit what has been recorded and move on to the next slot. wait: also wait until
@@ -1091,27 +1121,64 @@ float half_to_float(u16 h) {
 	return std::bit_cast<float>(bits);
 }
 
-// Read one attribute element (up to 4 components) as floats.
-void fetch_attribute(u32 type, u32 size, u32 ea, float* out) {
-	out[0] = out[1] = out[2] = 0.0f;
-	out[3] = 1.0f;
+// Big-endian loads from a host pointer into guest memory.
+inline u16 be16(const u8* p) { u16 x; std::memcpy(&x, p, 2); return std::byteswap(x); }
+inline u32 be32(const u8* p) { u32 x; std::memcpy(&x, p, 4); return std::byteswap(x); }
+
+// Convert `count` elements of one attribute array, `stride` bytes apart from `src`, to
+// float4s `dstride` floats apart. Components beyond `size` are 0, 0, 1. The format is
+// chosen once per array, not per vertex (this loop is the RSX thread's busiest code).
+// Types: 1 s16 normalized, 2 f32, 3 f16, 4 u8 normalized, 5 s16, 6 11:11:10 signed
+// normalized (size ignored), 7 u8.
+template <u32 Type, u32 Size>
+void fetch_array_t(const u8* src, u32 stride, u32 count, float* dst, u32 dstride) {
+	for (u32 v = 0; v < count; v++, src += stride, dst += dstride) {
+		float o[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+		if constexpr (Type == 6) {
+			u32 x = be32(src);
+			auto sext = [](u32 y, u32 bits) { return s32(y << (32 - bits)) >> (32 - bits); };
+			o[0] = std::max(-1.0f, float(sext(x & 0x7FF, 11)) / 1023.0f);
+			o[1] = std::max(-1.0f, float(sext((x >> 11) & 0x7FF, 11)) / 1023.0f);
+			o[2] = std::max(-1.0f, float(sext(x >> 22, 10)) / 511.0f);
+		} else {
+			for (u32 c = 0; c < Size; c++) {
+				if constexpr (Type == 1) o[c] = std::max(-1.0f, float(s16(be16(src + c * 2))) / 32767.0f);
+				else if constexpr (Type == 2) o[c] = std::bit_cast<float>(be32(src + c * 4));
+				else if constexpr (Type == 3) o[c] = half_to_float(be16(src + c * 2));
+				else if constexpr (Type == 4) o[c] = float(src[c]) / 255.0f;
+				else if constexpr (Type == 5) o[c] = float(s16(be16(src + c * 2)));
+				else if constexpr (Type == 7) o[c] = float(src[c]);
+			}
+		}
+		std::memcpy(dst, o, 16);
+	}
+}
+
+template <u32 Type>
+void fetch_array_size(u32 size, const u8* src, u32 stride, u32 count, float* dst, u32 dstride) {
+	switch (size) {
+	case 1: fetch_array_t<Type, 1>(src, stride, count, dst, dstride); break;
+	case 2: fetch_array_t<Type, 2>(src, stride, count, dst, dstride); break;
+	case 3: fetch_array_t<Type, 3>(src, stride, count, dst, dstride); break;
+	default: fetch_array_t<Type, 4>(src, stride, count, dst, dstride); break;
+	}
+}
+
+void fetch_array(u32 type, u32 size, u32 ea, u32 stride, u32 count, float* dst, u32 dstride) {
+	const u8* src = vm_ptr(ea);
 	switch (type) {
-	case 1: for (u32 c = 0; c < size; c++) out[c] = std::max(-1.0f, float(s16(ld16(ea + c * 2))) / 32767.0f); break;
-	case 2: for (u32 c = 0; c < size; c++) out[c] = ldf32(ea + c * 4); break;
-	case 3: for (u32 c = 0; c < size; c++) out[c] = half_to_float(ld16(ea + c * 2)); break;
-	case 4: for (u32 c = 0; c < size; c++) out[c] = float(ld8(ea + c)) / 255.0f; break;
-	case 5: for (u32 c = 0; c < size; c++) out[c] = float(s16(ld16(ea + c * 2))); break;
-	case 6: {
-		// 11:11:10 signed normalized
-		u32 v = ld32(ea);
-		auto sext = [](u32 x, u32 bits) { return s32(x << (32 - bits)) >> (32 - bits); };
-		out[0] = std::max(-1.0f, float(sext(v & 0x7FF, 11)) / 1023.0f);
-		out[1] = std::max(-1.0f, float(sext((v >> 11) & 0x7FF, 11)) / 1023.0f);
-		out[2] = std::max(-1.0f, float(sext(v >> 22, 10)) / 511.0f);
+	case 1: fetch_array_size<1>(size, src, stride, count, dst, dstride); break;
+	case 2: fetch_array_size<2>(size, src, stride, count, dst, dstride); break;
+	case 3: fetch_array_size<3>(size, src, stride, count, dst, dstride); break;
+	case 4: fetch_array_size<4>(size, src, stride, count, dst, dstride); break;
+	case 5: fetch_array_size<5>(size, src, stride, count, dst, dstride); break;
+	case 6: fetch_array_t<6, 1>(src, stride, count, dst, dstride); break;
+	case 7: fetch_array_size<7>(size, src, stride, count, dst, dstride); break;
+	default: {
+		const float o[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+		for (u32 v = 0; v < count; v++) std::memcpy(dst + v * dstride, o, 16);
 		break;
 	}
-	case 7: for (u32 c = 0; c < size; c++) out[c] = float(ld8(ea + c)); break;
-	default: break;
 	}
 }
 
@@ -1174,8 +1241,11 @@ void draw() {
 	using namespace m;
 	if (g_ranges.empty()) return;
 
-	// gather vertex indices
-	std::vector<u32> elements;
+	// gather vertex indices (the buffers are kept between draws: allocating them per draw
+	// was a large part of the RSX thread's time)
+	static std::vector<u32> elements, v;
+	elements.clear();
+	v.clear();
 	u32 idx_dma = reg(INDEX_ARRAY_DMA);
 	u32 idx_ea = location_ea(idx_dma & 1, reg(INDEX_ARRAY_ADDRESS));
 	bool idx16 = ((idx_dma >> 4) & 0xF) == 1;
@@ -1186,14 +1256,22 @@ void draw() {
 	// this game separates the rows of a grid mesh with it.
 	bool restart = reg(RESTART_INDEX_ENABLE) & 1;
 	u32 restart_index = reg(RESTART_INDEX);
-	std::vector<u32> v;
 	for (const Range& r : g_ranges) {
+		if (!r.indexed) {
+			for (u32 i = 0; i < r.count; i++) v.push_back(r.first + i);
+			continue;
+		}
+		const u8* src = vm_ptr(idx_ea + r.first * (idx16 ? 2 : 4));
 		for (u32 i = 0; i < r.count; i++) {
-			if (!r.indexed) {
-				v.push_back(r.first + i);
-				continue;
+			u32 index;
+			if (idx16) {
+				u16 x;
+				std::memcpy(&x, src + i * 2, 2);
+				index = std::byteswap(x);
+			} else {
+				std::memcpy(&index, src + i * 4, 4);
+				index = std::byteswap(index);
 			}
-			u32 index = idx16 ? ld16(idx_ea + (r.first + i) * 2) : ld32(idx_ea + (r.first + i) * 4);
 			if (restart && index == restart_index) {
 				append_list(g_primitive, v, elements);
 				v.clear();
@@ -1222,11 +1300,10 @@ void draw() {
 	// the streaming buffer and descriptor pool up front if they are getting full.
 	if (g_desc_used >= DESC_POOL_SETS || g_ring.offset > g_ring.b.size * 3 / 4) submit(false);
 
-	// textures (uploads and layout changes must happen outside the pass)
+	// textures (uploads and layout changes end the open pass themselves, in transition();
+	// a texture that is already current keeps it open)
 	VkImageView views[shader::MAX_TEXTURE_UNITS];
 	VkSampler samplers[shader::MAX_TEXTURE_UNITS];
-	bool any_texture = fs->textures != 0;
-	if (any_texture) end_rendering();
 	ensure_recording();
 	for (u32 t = 0; t < shader::MAX_TEXTURE_UNITS; t++) {
 		views[t] = g_dummy_texture.view;
@@ -1263,10 +1340,12 @@ void draw() {
 			for (u32 v = 0; v < vcount; v++) std::memcpy(d + v * (vstride / 4), c, 16);
 		} else {
 			u32 ea = location_ea(off >> 31, (off & 0x7FFFFFFF) + base_offset);
-			for (u32 v = 0; v < vcount; v++) fetch_attribute(type, size, ea + (vmin + v) * stride, d + v * (vstride / 4));
+			fetch_array(type, size, ea + vmin * stride, stride, vcount, d, u32(vstride / 4));
 		}
 		slot++;
 	}
+	g_stats.vertices += vcount;
+	g_stats.indices += elements.size();
 	VkDeviceSize ioff = ring_alloc(elements.size() * 4, 4);
 	u32* idst = reinterpret_cast<u32*>(g_ring.b.ptr + ioff);
 	for (size_t i = 0; i < elements.size(); i++) idst[i] = elements[i] - vmin;
@@ -1280,44 +1359,65 @@ void draw() {
 		vc_version = g_vp_constants_version;
 		vc_generation = g_ring_generation;
 	}
-	VkDeviceSize fc_size = 16ull * shader::MAX_FRAGMENT_CONSTANTS;
-	VkDeviceSize fc_off = ring_alloc(fc_size, g_ubo_align);
-	float* fc = reinterpret_cast<float*>(g_ring.b.ptr + fc_off);
-	for (size_t i = 0; i < fs->constant_offsets.size(); i++)
+	// fragment constants (patched into the program in memory): re-upload only when they
+	// differ from the last draw's or the ring was recycled
+	constexpr VkDeviceSize fc_size = 16ull * shader::MAX_FRAGMENT_CONSTANTS;
+	static float fc_last[shader::MAX_FRAGMENT_CONSTANTS * 4];
+	static size_t fc_last_count = ~size_t(0);
+	static u64 fc_generation = 0;
+	static VkDeviceSize fc_off = 0;
+	float fc[shader::MAX_FRAGMENT_CONSTANTS * 4];
+	size_t fc_count = std::min<size_t>(fs->constant_offsets.size(), shader::MAX_FRAGMENT_CONSTANTS);
+	for (size_t i = 0; i < fc_count; i++)
 		for (u32 c = 0; c < 4; c++)
 			fc[i * 4 + c] = std::bit_cast<float>(shader::fp_word(fp_ea + fs->constant_offsets[i] + c * 4));
+	if (fc_generation != g_ring_generation || fc_count != fc_last_count ||
+	    std::memcmp(fc, fc_last, fc_count * 16) != 0) {
+		fc_off = ring_alloc(fc_size, g_ubo_align);
+		std::memcpy(g_ring.b.ptr + fc_off, fc, fc_count * 16);
+		std::memcpy(fc_last, fc, fc_count * 16);
+		fc_last_count = fc_count;
+		fc_generation = g_ring_generation;
+	}
 
-	// descriptor set (capacity was ensured at the top of draw())
-	VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-	dai.descriptorPool = g_desc_pool;
-	dai.descriptorSetCount = 1;
-	dai.pSetLayouts = &g_set_layout;
-	VkDescriptorSet set;
-	VK_CHECK(vkAllocateDescriptorSets(g_gpu.device, &dai, &set));
-	g_desc_used++;
-	VkDescriptorBufferInfo vcb{g_ring.b.buf, vc_off, sizeof(g_vp_constants)};
-	VkDescriptorBufferInfo fcb{g_ring.b.buf, fc_off, fc_size};
-	VkDescriptorImageInfo imgs[shader::MAX_TEXTURE_UNITS];
-	for (u32 t = 0; t < shader::MAX_TEXTURE_UNITS; t++)
-		imgs[t] = {samplers[t], views[t], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-	VkWriteDescriptorSet writes[2 + shader::MAX_TEXTURE_UNITS] = {};
-	for (auto& wr : writes) {
-		wr.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		wr.dstSet = set;
-		wr.descriptorCount = 1;
+	// descriptor set: one per set of textures in this submission (capacity was ensured at
+	// the top of draw()); the constants' offsets are given when binding it
+	SetKey sk;
+	std::memcpy(sk.views, views, sizeof views);
+	std::memcpy(sk.samplers, samplers, sizeof samplers);
+	VkDescriptorSet set = g_set_cache[sk];
+	if (!set) {
+		VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+		dai.descriptorPool = g_desc_pool;
+		dai.descriptorSetCount = 1;
+		dai.pSetLayouts = &g_set_layout;
+		VK_CHECK(vkAllocateDescriptorSets(g_gpu.device, &dai, &set));
+		g_desc_used++;
+		VkDescriptorBufferInfo vcb{g_ring.b.buf, 0, sizeof(g_vp_constants)};
+		VkDescriptorBufferInfo fcb{g_ring.b.buf, 0, fc_size};
+		VkDescriptorImageInfo imgs[shader::MAX_TEXTURE_UNITS];
+		for (u32 t = 0; t < shader::MAX_TEXTURE_UNITS; t++)
+			imgs[t] = {samplers[t], views[t], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+		VkWriteDescriptorSet writes[2 + shader::MAX_TEXTURE_UNITS] = {};
+		for (auto& wr : writes) {
+			wr.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+			wr.dstSet = set;
+			wr.descriptorCount = 1;
+		}
+		writes[0].dstBinding = 0;
+		writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+		writes[0].pBufferInfo = &vcb;
+		writes[1].dstBinding = 1;
+		writes[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+		writes[1].pBufferInfo = &fcb;
+		for (u32 t = 0; t < shader::MAX_TEXTURE_UNITS; t++) {
+			writes[2 + t].dstBinding = 2 + t;
+			writes[2 + t].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			writes[2 + t].pImageInfo = &imgs[t];
+		}
+		vkUpdateDescriptorSets(g_gpu.device, u32(std::size(writes)), writes, 0, nullptr);
+		g_set_cache[sk] = set;
 	}
-	writes[0].dstBinding = 0;
-	writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	writes[0].pBufferInfo = &vcb;
-	writes[1].dstBinding = 1;
-	writes[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-	writes[1].pBufferInfo = &fcb;
-	for (u32 t = 0; t < shader::MAX_TEXTURE_UNITS; t++) {
-		writes[2 + t].dstBinding = 2 + t;
-		writes[2 + t].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		writes[2 + t].pImageInfo = &imgs[t];
-	}
-	vkUpdateDescriptorSets(g_gpu.device, u32(std::size(writes)), writes, 0, nullptr);
 
 	// pipeline (keys are compared bytewise, so clear the padding too)
 	PipelineKey pk;
@@ -1340,8 +1440,17 @@ void draw() {
 	VkPipeline pipe = pipeline(pk);
 
 	if (!begin_rendering(surface)) return;
-	vkCmdBindPipeline(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-	vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipeline_layout, 0, 1, &set, 0, nullptr);
+	if (g_bound.pipeline != pipe) {
+		vkCmdBindPipeline(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+		g_bound.pipeline = pipe;
+	}
+	u32 offsets[2] = {u32(vc_off), u32(fc_off)};
+	if (g_bound.set != set || g_bound.offsets[0] != offsets[0] || g_bound.offsets[1] != offsets[1]) {
+		vkCmdBindDescriptorSets(g_cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipeline_layout, 0, 1, &set, 2, offsets);
+		g_bound.set = set;
+		g_bound.offsets[0] = offsets[0];
+		g_bound.offsets[1] = offsets[1];
+	}
 	vkCmdBindVertexBuffers(g_cmd, 0, 1, &g_ring.b.buf, &voff);
 	vkCmdBindIndexBuffer(g_cmd, g_ring.b.buf, ioff, VK_INDEX_TYPE_UINT32);
 
@@ -1512,8 +1621,10 @@ void init() {
 	// one binding per texture unit (2 + n), matching how the translated shaders declare
 	// their samplers; units can differ in dimensionality, so they cannot share an array
 	VkDescriptorSetLayoutBinding b[2 + shader::MAX_TEXTURE_UNITS] = {};
-	b[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
-	b[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+	// the constants are dynamic uniform buffers (offsets given at bind time), so a set only
+	// depends on the textures and draws with the same textures share one (see draw())
+	b[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+	b[1] = {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 	for (u32 t = 0; t < shader::MAX_TEXTURE_UNITS; t++)
 		b[2 + t] = {2 + t, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 	VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -1527,7 +1638,7 @@ void init() {
 	plci.pushConstantRangeCount = 1;
 	plci.pPushConstantRanges = &pcr;
 	VK_CHECK(vkCreatePipelineLayout(g_gpu.device, &plci, nullptr, &g_pipeline_layout));
-	VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * DESC_POOL_SETS},
+	VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 2 * DESC_POOL_SETS},
 	                                {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, shader::MAX_TEXTURE_UNITS * DESC_POOL_SETS}};
 	VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
 	dpci.maxSets = DESC_POOL_SETS;

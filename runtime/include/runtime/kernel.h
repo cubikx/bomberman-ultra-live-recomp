@@ -31,6 +31,9 @@ u64 env_u64(const char* name, u64 fallback = 0);
 // to the OS timer tick on Windows, up to ~15 ms).
 void precise_sleep_us(u64 us);
 void precise_sleep_until(std::chrono::steady_clock::time_point t);
+// A short sleep for polling loops: about `us` microseconds (at least a fraction of a
+// millisecond on Windows), without spinning. Never a whole OS timer tick.
+void short_sleep_us(u64 us);
 
 // --- guest memory map -------------------------------------------------------
 namespace vm {

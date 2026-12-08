@@ -3,6 +3,57 @@
 Changes that matter to people building or playing the port, newest first, grouped by the date they
 were committed.
 
+## 2026-12-07
+
+### Performance at a glance
+Estimates from `--benchmark` runs at `render_scale = 3`. Your numbers depend on your PC, but
+the ratios should be similar.
+- Matches, uncapped: about 3 to 5 times the frame rate (the busiest moments gain the most).
+- Matches at 60 fps: a steady 60 instead of dips into the 50s or 40s, with about 90% of each
+  frame left over.
+- CPU use at 60 fps: about 60% lower (1.3 cores' worth of work down to about 0.55).
+- Against RPCS3 on the same PC at the same resolution: about the same speed or up to 10 to 15%
+  faster in matches, using fewer CPU cores (about 3 against 4 to 4.5 uncapped).
+
+### Added
+- `--benchmark`: sets `RSX_UNTHROTTLED` (no 60 Hz vblank pacing) and the IMMEDIATE present mode,
+  and reports the average frame rate in the window title and every 5 s in the terminal. Game
+  logic runs unthrottled too, so it is for measuring only. A driver profile that forces vsync
+  still caps it at the display's refresh rate. Driver profiles apply per executable path, so a
+  copy of `bomberman.exe` in another folder needs its own entry.
+
+### Fixed
+- Match slowdown (low 50s, 40s on some PCs, with many players and explosions on screen): the
+  SPURS job chains that process characters and effects ran one job at a time on one host thread
+  through slow recompiled SPU code. They now run in parallel with faster code (see Changed).
+  Matches hold 60 fps with about 15 ms of each 16.7 ms frame spare.
+- One host core stayed at ~95% for the whole session, even at 60 fps: `sys_timer_usleep` spun
+  with yields for any sleep under 250 µs, and the game polls its command queue with `usleep(30)`.
+  A thread that keeps making short sleeps back to back for 2 ms now really sleeps (Windows'
+  high-resolution timer, ~0.5 ms steps) until it stops. Total CPU at 60 fps went from about 1.3
+  cores to 0.55.
+- The frame rate stopped at about the display's refresh rate even with vsync off: the presenter
+  held the renderer's queue lock during a blocking present. It now presents on a second queue
+  of the same family.
+
+### Changed
+- SPU jobs run in parallel: the jobs between two SYNC commands in a SPURS job chain are spread
+  over up to 6 threads, the calling thread included. A chain falls back to running in order when
+  one job's in/out buffer overlaps another job's DMA range. `SPURS_THREADS=<n>` sets the thread
+  count (`1` runs jobs one after another as before).
+- Faster SPU instructions: SHUFB and the byte shifts and rotates are one `pshufb` each, CNTB uses
+  a vector nibble popcount, and CFLTS is vectorized (scalar fallback for scales outside
+  -126 to 127).
+- `recomp/spu_recompile.py`: only real entry points (branch targets, return addresses, code
+  addresses in immediates and data, the instruction after an unconditional jump or STOP) become
+  labels, so the compiler can optimize across the rest. The register file is passed as a
+  `__restrict` pointer. Each program gets an entry-point bitmap, and a jump to an address that
+  is not an entry point is interpreted until it reaches one. `--every-entry` restores the old
+  output. If you build by hand, re-run the two `spu_recompile.py` commands from the README's
+  Step 3, then build.
+- The RSX thread yields for its first 2 ms of idle before it sleeps, so it picks up new
+  commands sooner.
+
 ## 2026-12-05
 
 ### Added

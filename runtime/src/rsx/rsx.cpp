@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "../debug/wait_stats.h"
 #include "../video/presenter.h"
 #include "regs.h"
 #include "renderer.h"
@@ -62,6 +63,7 @@ std::atomic<u32> g_flip_handler{0};
 std::atomic<u32> g_flip_mode{1};
 std::atomic<u64> g_flips{0};
 u64 g_draws = 0;
+u64 g_idle_ns = 0, g_paced_ns = 0;   // RSX thread: waiting for commands, pacing flips (flip log)
 u32 g_vp_load_word = 0, g_vp_const_word = 0;
 
 std::array<u64, 0x10000 / 4> g_method_counts{};
@@ -148,6 +150,7 @@ void log_method_census() {
 void flip(PPUContext& ctx, u32 id) {
 	using namespace std::chrono;
 	static auto next_vblank = steady_clock::now();
+	wait_stats::event("rsx flip", id);
 	present(id);   // records the GPU copy to the window (or presents from memory)
 	gpu::end_frame();
 	u64 n = ++g_flips;
@@ -163,12 +166,15 @@ void flip(PPUContext& ctx, u32 id) {
 		double frames = double(n - last_n);
 		gpu::Stats st = gpu::take_stats();
 		LOG_INFO("rsx: flip #%llu at %.1f s, %.1f fps | per frame: %.0f draws, %.1f submits (GPU %.2f ms, %.2f ms "
-		         "waiting, ring peak %.1f MB), %.1f readbacks (%.0f KB), %.1f uploads (%.0f KB), %.0f KB hashed",
+		         "waiting, ring peak %.1f MB), %.1f readbacks (%.0f KB), %.1f uploads (%.0f KB), %.0f KB hashed, "
+		         "%.0f vertices, %.0f indices | RSX thread idle %.2f ms, paced %.2f ms",
 		         (unsigned long long)n, duration<double>(now - start).count(), frames / secs, st.draws / frames,
 		         st.submits / frames, st.gpu_us / frames / 1000.0, st.wait_us / frames / 1000.0, st.ring_peak / 1048576.0,
 		         st.readbacks / frames,
 		         st.readback_bytes / frames / 1024.0, st.uploads / frames, st.upload_bytes / frames / 1024.0,
-		         st.hashed_bytes / frames / 1024.0);
+		         st.hashed_bytes / frames / 1024.0, st.vertices / frames, st.indices / frames,
+		         g_idle_ns / frames / 1e6, g_paced_ns / frames / 1e6);
+		g_idle_ns = g_paced_ns = 0;
 		last_log = now;
 		last_n = n;
 	}
@@ -181,6 +187,8 @@ void flip(PPUContext& ctx, u32 id) {
 	auto now = steady_clock::now();
 	if (next_vblank < now || unthrottled) next_vblank = now;
 	precise_sleep_until(next_vblank);
+	g_paced_ns += u64(duration_cast<nanoseconds>(steady_clock::now() - now).count());
+	wait_stats::event("rsx flip done", 0);
 	if (u32 handler = g_flip_handler.load()) {
 		ctx.r[3] = 1;   // head
 		call_guest_opd(ctx, handler);
@@ -192,6 +200,13 @@ void semaphore_acquire(u32 offset, u32 value) {
 	if (ld32_acquire(ea) == value) return;
 	gpu::flush();   // work queued so far may be what the PPU is waiting for
 	auto start = std::chrono::steady_clock::now();
+	struct CountIdle {
+		std::chrono::steady_clock::time_point t0;
+		~CountIdle() {
+			g_idle_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+		}
+	} count_idle{start};
+	wait_stats::event("rsx sem acquire wait", offset);
 	bool reported = false;
 	while (ld32_acquire(ea) != value) {
 		std::this_thread::yield();
@@ -253,7 +268,7 @@ void method(PPUContext& ctx, u32 r, u32 arg) {
 	}
 
 	switch (r) {
-	case NV406E_SET_REFERENCE: set_ctrl_ref(arg); break;
+	case NV406E_SET_REFERENCE: wait_stats::event("rsx ref", arg); set_ctrl_ref(arg); break;
 	case NV406E_SEMAPHORE_ACQUIRE: semaphore_acquire(reg(NV406E_SEMAPHORE_OFFSET), arg); break;
 	case NV406E_SEMAPHORE_RELEASE: gpu::flush(); st32_release(label_ea(reg(NV406E_SEMAPHORE_OFFSET)), arg); break;
 	case NV4097_BACK_END_WRITE_SEMAPHORE_RELEASE:
@@ -288,14 +303,27 @@ void fifo_thread() {
 	u32 call_return = 0;
 	bool in_call = false;
 	u32 idle_spins = 0;
+	std::chrono::steady_clock::time_point idle_since;
 	for (;;) {
 		u32 get = ctrl_get(), put = ctrl_put();
 		if (get == put) {
+			auto t0 = std::chrono::steady_clock::now();
+			if (!idle_spins) {
+				wait_stats::event("rsx idle", get);
+				idle_since = t0;
+			}
+			idle_spins++;
 			gpu::poll();
-			if (++idle_spins > 64) std::this_thread::sleep_for(std::chrono::microseconds(100));
+			// The game waits for its commands to finish every frame, so every bit of delay in
+			// noticing them shows in the frame time. Yield for the first 2 ms of idle (the gap
+			// between frames when they run fast), then sleep: even a high-resolution timer
+			// sleeps ~0.5 ms on Windows, and sleep_for a whole timer tick (~15 ms).
+			if (t0 - idle_since > std::chrono::milliseconds(2)) short_sleep_us(100);
 			else std::this_thread::yield();
+			g_idle_ns += u64(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
 			continue;
 		}
+		if (idle_spins) wait_stats::event("rsx commands", put);
 		idle_spins = 0;
 		u32 cmd = ld32(io_to_ea(get));
 		if ((cmd & OLD_JUMP_MASK) == OLD_JUMP) { set_ctrl_get(cmd & 0x1FFFFFFC); continue; }

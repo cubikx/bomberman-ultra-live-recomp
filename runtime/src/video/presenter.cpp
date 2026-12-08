@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "config/config.h"
@@ -29,6 +30,7 @@ namespace {
 	} while (0)
 
 SDL_Window* g_window;
+std::string g_title;   // the window title as created (--benchmark adds to it)
 std::atomic<bool> g_running{true};
 std::mutex g_queue_lock;
 GpuContext g_gpu;
@@ -46,7 +48,12 @@ struct Vk {
 	VkPhysicalDevice gpu;
 	VkDevice device;
 	uint32_t queue_family;
+	uint32_t family_queues = 1;   // queues the family offers
 	VkQueue queue;
+	// Presents go to a second queue of the same family when there is one: on Windows a
+	// present can block for most of a display refresh, and on the shared queue it would
+	// hold the renderer's submissions (and the game) up for that long.
+	VkQueue present_queue;
 	VkSwapchainKHR swapchain = VK_NULL_HANDLE;
 	VkFormat format;
 	VkExtent2D extent;
@@ -73,6 +80,7 @@ struct Vk {
 void queue_idle() {
 	std::lock_guard lock(g_queue_lock);
 	vkQueueWaitIdle(vk.queue);
+	if (vk.present_queue != vk.queue) vkQueueWaitIdle(vk.present_queue);   // only this thread uses it
 }
 
 uint32_t find_memory(uint32_t type_bits, VkMemoryPropertyFlags want) {
@@ -124,6 +132,7 @@ void create_device() {
 				if (present && (qs[q].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
 					vk.gpu = gpus[i];
 					vk.queue_family = q;
+					vk.family_queues = qs[q].queueCount;
 					best = int(i);
 					LOG_INFO("video: using %s", p.deviceName);
 					break;
@@ -133,11 +142,11 @@ void create_device() {
 	}
 	if (best < 0) fatal("vulkan: no GPU can present to the window");
 
-	float prio = 1.0f;
+	float prio[2] = {1.0f, 1.0f};
 	VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
 	qci.queueFamilyIndex = vk.queue_family;
-	qci.queueCount = 1;
-	qci.pQueuePriorities = &prio;
+	qci.queueCount = std::min(vk.family_queues, 2u);
+	qci.pQueuePriorities = prio;
 	const char* exts[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
 	VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
 	f13.dynamicRendering = VK_TRUE;
@@ -164,6 +173,8 @@ void create_device() {
 	VK_CHECK(vkCreateDevice(vk.gpu, &dci, nullptr, &vk.device));
 	volkLoadDevice(vk.device);
 	vkGetDeviceQueue(vk.device, vk.queue_family, 0, &vk.queue);
+	vk.present_queue = vk.queue;
+	if (qci.queueCount > 1) vkGetDeviceQueue(vk.device, vk.queue_family, 1, &vk.present_queue);
 
 	VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
 	pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -223,12 +234,20 @@ void create_swapchain() {
 	std::vector<VkPresentModeKHR> modes(nmodes);
 	vkGetPhysicalDeviceSurfacePresentModesKHR(vk.gpu, vk.surface, &nmodes, modes.data());
 	bool mailbox = std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end();
-	ci.presentMode = mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
-	if (mailbox) ci.minImageCount = std::max(ci.minImageCount, std::min(3u, caps.maxImageCount ? caps.maxImageCount : 3u));
+	// RSX_UNTHROTTLED=1 (benchmarking): no vsync at all, as windowed mailbox can still keep
+	// presents to the display's refresh rate
+	static const bool unthrottled = env_flag("RSX_UNTHROTTLED");
+	bool immediate = unthrottled &&
+	                 std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.end();
+	ci.presentMode = immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR
+	                 : mailbox ? VK_PRESENT_MODE_MAILBOX_KHR
+	                           : VK_PRESENT_MODE_FIFO_KHR;
+	if (mailbox || immediate)
+		ci.minImageCount = std::max(ci.minImageCount, std::min(3u, caps.maxImageCount ? caps.maxImageCount : 3u));
 	ci.clipped = VK_TRUE;
 	ci.oldSwapchain = vk.swapchain;
-	LOG_INFO("video: swapchain %ux%u, %s, %u images", vk.extent.width, vk.extent.height, mailbox ? "mailbox" : "fifo",
-	         ci.minImageCount);
+	LOG_INFO("video: swapchain %ux%u, %s, %u images", vk.extent.width, vk.extent.height,
+	         immediate ? "immediate" : mailbox ? "mailbox" : "fifo", ci.minImageCount);
 	VkSwapchainKHR sc;
 	VK_CHECK(vkCreateSwapchainKHR(vk.device, &ci, nullptr, &sc));
 	if (vk.swapchain) vkDestroySwapchainKHR(vk.device, vk.swapchain, nullptr);
@@ -402,8 +421,10 @@ void draw() {
 	{
 		std::lock_guard lock(g_queue_lock);
 		VK_CHECK(vkQueueSubmit(vk.queue, 1, &si, vk.fence));
-		r = vkQueuePresentKHR(vk.queue, &pi);
+		if (vk.present_queue == vk.queue) r = vkQueuePresentKHR(vk.queue, &pi);
 	}
+	// the present waits for the blit through render_done; only this thread uses present_queue
+	if (vk.present_queue != vk.queue) r = vkQueuePresentKHR(vk.present_queue, &pi);
 	if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) vk.need_recreate = true;
 	else if (r != VK_SUCCESS) fatal("vulkan: present failed (%d)", int(r));
 }
@@ -440,6 +461,7 @@ bool init(const char* title, int width, int height) {
 	}
 	SDL_PropertiesID props = SDL_CreateProperties();
 	SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title);
+	g_title = title;
 	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, pos);
 	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, pos);
 	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
@@ -493,12 +515,37 @@ void frame_image_ready() {
 namespace {
 
 Uint64 g_last_draw = 0;
+
+uint64_t (*g_fps_frames)() = nullptr;   // show_fps()
+
+// once a second: the frame rate in the title; every 5 s: also on the console
+void update_fps() {
+	static Uint64 last = SDL_GetTicks(), last_print = last;
+	static uint64_t last_frames = g_fps_frames(), print_frames = last_frames;
+	Uint64 now = SDL_GetTicks();
+	if (now - last < 1000) return;
+	uint64_t f = g_fps_frames();
+	double fps = double(f - last_frames) * 1000.0 / double(now - last);
+	char buf[256];
+	std::snprintf(buf, sizeof buf, "%s | benchmark: %.0f fps", g_title.c_str(), fps);
+	SDL_SetWindowTitle(g_window, buf);
+	if (now - last_print >= 5000) {
+		std::printf("[I] benchmark: %.0f fps (average of the last %.0f s)\n",
+		            double(f - print_frames) * 1000.0 / double(now - last_print), (now - last_print) / 1000.0);
+		std::fflush(stdout);
+		last_print = now;
+		print_frames = f;
+	}
+	last = now;
+	last_frames = f;
+}
 Uint64 g_last_step = 0;   // ms, when step() last ran
 
 // One pass of the window loop after the events: input, the overlay, and a redraw when there is
 // something new. Returns whether it drew.
 bool step() {
 	g_last_step = SDL_GetTicks();
+	if (g_fps_frames) update_fps();
 	input::update();
 	overlay::update();
 	bool fresh;
@@ -569,5 +616,7 @@ void run(const std::function<void()>& on_close) {
 }
 
 void quit() { g_running = false; }
+
+void show_fps(uint64_t (*frames)()) { g_fps_frames = frames; }
 
 } // namespace video

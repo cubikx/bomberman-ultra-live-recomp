@@ -8,7 +8,8 @@
 namespace spu {
 
 // Runs from s.pc. Returns 1 + StopReason when the program stops, or 0 when it
-// reaches code it was not compiled for (s.pc says where; continue in the interpreter).
+// reaches an address that is not one of its entry points (s.pc says where; continue
+// in the interpreter).
 using CompiledFn = u32 (*)(SPU& s, u32* code);
 
 struct CompiledProgram {
@@ -17,6 +18,11 @@ struct CompiledProgram {
 	u32 ls_base;       // where it was compiled to run in local store
 	u64 hash;          // FNV-1a 64 of the binary
 	CompiledFn fn;
+	const u64* entries;   // bit i: the instruction at ls_base + 4 * i is a compiled entry point
+	bool is_entry(u32 pc) const {
+		u32 i = (pc - ls_base) >> 2;
+		return pc - ls_base < size && (entries[i >> 6] >> (i & 63)) & 1;
+	}
 };
 
 struct CompiledRegistrar {

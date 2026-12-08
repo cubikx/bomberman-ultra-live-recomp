@@ -262,6 +262,12 @@ need a faster graphics card; `auto` picks the smallest scale that fills your lar
 after changing it. The picture is scaled to the window, so higher scales show their detail full
 screen (the default; `fullscreen = off` starts in a 1280x720 window instead).
 
+**Benchmark:** `bomberman.exe --benchmark` runs as fast as your PC allows, with no 60 fps cap
+and no vsync, and shows the frame rate in the window title (with `fullscreen = off`) and every
+5 seconds in the terminal you started it from. The game itself runs faster too, so it's for
+measuring, not playing. A graphics driver setting that forces vsync still caps it: turn vsync
+off for `bomberman.exe` in your driver's control panel to see the full speed.
+
 **Costume pickups:** the wardrobe icon (it unlocks a costume piece) appears about a minute
 into local matches of 2 minutes or more. The original game skips it whenever its spot is
 still covered by a block; this port keeps trying other spots

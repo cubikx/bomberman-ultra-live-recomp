@@ -8,6 +8,7 @@
 #include <thread>
 #include <unordered_map>
 
+#include "debug/wait_stats.h"
 #include "objects.h"
 
 ObjectTable& kobjects() {
@@ -204,8 +205,24 @@ void sys_tty_write(PPUContext& ctx) {
 	if (arg32(ctx, 3)) st32(arg32(ctx, 3), len);
 	ret(ctx, CELL_OK);
 }
+// Short sleeps are spun with yields for precision, which keeps a core busy when a thread
+// polls with them (crCommandQueue calls usleep(30) in a loop while it has nothing to do).
+// Once a thread has polled back to back for 2 ms, its short sleeps really sleep: Windows'
+// high-resolution timer wakes in ~0.5 ms steps, too coarse while work is arriving.
 void sys_timer_usleep(PPUContext& ctx) {
-	precise_sleep_us(arg(ctx, 0));
+	using clock = std::chrono::steady_clock;
+	constexpr u64 SHORT_US = 250;
+	thread_local clock::time_point last_end, streak_start;
+	u64 us = arg(ctx, 0);
+	auto now = clock::now();
+	if (us && us < SHORT_US) {
+		if (now - last_end > std::chrono::microseconds(200)) streak_start = now;
+		if (now - streak_start > std::chrono::milliseconds(2)) short_sleep_us(us);
+		else precise_sleep_us(us);
+		last_end = clock::now();
+	} else {
+		precise_sleep_us(us);
+	}
 	ret(ctx, CELL_OK);
 }
 void sys_ppu_thread_join(PPUContext& ctx) {
@@ -235,6 +252,19 @@ void fs_lseek(PPUContext& ctx);
 
 void ppu_syscall(PPUContext& ctx) {
 	u32 n = u32(ctx.r[11]);
+	wait_stats::Scope timed("syscall", n);
+	if (wait_stats::g_timeline) {
+		if (n == 92) wait_stats::event("sem wait", arg32(ctx, 0));
+		else if (n == 94) wait_stats::event("sem post", arg32(ctx, 0));
+		else if (n == 141) wait_stats::event("usleep", arg(ctx, 0));
+		else wait_stats::event("syscall", n);
+	}
+	struct End {
+		u32 n;
+		~End() {
+			if (wait_stats::g_timeline && n == 92) wait_stats::event("sem wait done", 0);
+		}
+	} end{n};
 	switch (n) {
 	case 1: return ret(ctx, 0x01000500);   // sys_process_getpid
 	case 44: return sys_ppu_thread_join(ctx);

@@ -9,24 +9,7 @@
 
 namespace spu {
 
-Reg SPU::read_qw(u32 a) const {
-	a &= LS_MASK & ~15u;
-	Reg r;
-	for (int i = 0; i < 4; i++) {
-		u32 v;
-		std::memcpy(&v, &ls[a + 4 * i], 4);
-		r.w[i] = std::byteswap(v);
-	}
-	return r;
-}
-
-void SPU::write_qw(u32 a, const Reg& v) {
-	a &= LS_MASK & ~15u;
-	for (int i = 0; i < 4; i++) {
-		u32 x = std::byteswap(v.w[i]);
-		std::memcpy(&ls[a + 4 * i], &x, 4);
-	}
-}
+thread_local std::vector<DmaRecord>* t_dma_log = nullptr;
 
 namespace {
 
@@ -94,6 +77,12 @@ constexpr u32 MFC_PUT = 0x20, MFC_GET = 0x40, MFC_GETLLAR = 0xD0, MFC_PUTLLC = 0
 void dma(SPU& s, u32 cmd, u32 lsa, u32 ea, u32 size) {
 	lsa &= LS_MASK;
 	if (lsa + size > LS_SIZE) size = LS_SIZE - lsa;
+	if (t_dma_log) {
+		u64 h = 0xcbf29ce484222325ull;
+		if (cmd & MFC_GET)
+			for (u32 i = 0; i < size; i++) h = (h ^ vm_ptr(ea)[i]) * 0x100000001b3ull;
+		t_dma_log->push_back({ea, size, !(cmd & MFC_GET), h});
+	}
 	if (cmd & MFC_GET) std::memcpy(&s.ls[lsa], vm_ptr(ea), size);
 	else std::memcpy(vm_ptr(ea), &s.ls[lsa], size);
 }
@@ -215,13 +204,16 @@ u32 channel_count(SPU& s, u32 ch) {
 }
 
 template <bool RANGE>
-StopReason run_impl(SPU& s, u32* code, u64 max_instructions, u32 lo, u32 hi) {
+StopReason run_impl(SPU& s, u32* code, u64 max_instructions, u32 lo, u32 hi, const u64* entries) {
 	Reg* r = s.r;
 	const std::array<Op, 2048>& table = op_table();
 	for (u64 n = 0; n < max_instructions; n++) {
 		u32 pc = s.pc & LS_MASK & ~3u;
 		if constexpr (RANGE)
-			if (n && pc >= lo && pc < hi) return StopReason::entered;
+			if (n && pc >= lo && pc < hi) {
+				u32 i = (pc - lo) >> 2;
+				if (!entries || (entries[i >> 6] >> (i & 63)) & 1) return StopReason::entered;
+			}
 		u32 w = s.ls32(pc);
 		u32 next = (pc + 4) & LS_MASK;
 		if ((++s.executed & 4095) == 0) s.pc_samples[(s.executed >> 12) & 63] = pc;
@@ -239,10 +231,28 @@ StopReason run_impl(SPU& s, u32* code, u64 max_instructions, u32 lo, u32 hi) {
 	return StopReason::error;
 }
 
-StopReason run(SPU& s, u32* code, u64 max_instructions) { return run_impl<false>(s, code, max_instructions, 0, 0); }
+u32 step(SPU& s, u32* code) {
+	Reg* r = s.r;
+	u32 pc = s.pc & LS_MASK & ~3u;
+	u32 w = s.ls32(pc);
+	u32 next = (pc + 4) & LS_MASK;
+	u32 status = 0;
+	switch (op_table()[w >> 21]) {
+#define X(op) 	case op: status = exec<op>(s, r, w, pc, next, code); break;
+		SPU_OP_LIST(X)
+#undef X
+	default: status = exec<OP_INVALID>(s, r, w, pc, next, code); break;
+	}
+	if (!status) s.pc = next;
+	return status;
+}
 
-StopReason run_until_in(SPU& s, u32* code, u64 max_instructions, u32 lo, u32 hi) {
-	return run_impl<true>(s, code, max_instructions, lo, hi);
+StopReason run(SPU& s, u32* code, u64 max_instructions) {
+	return run_impl<false>(s, code, max_instructions, 0, 0, nullptr);
+}
+
+StopReason run_until_in(SPU& s, u32* code, u64 max_instructions, u32 lo, u32 hi, const u64* entries) {
+	return run_impl<true>(s, code, max_instructions, lo, hi, entries);
 }
 
 std::mutex& atomic_lock() { return g_atomic_lock; }

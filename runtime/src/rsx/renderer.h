@@ -39,6 +39,7 @@ struct Stats {
 	u64 readbacks = 0, readback_bytes = 0;
 	u64 uploads = 0, upload_bytes = 0, hashed_bytes = 0;
 	u64 ring_peak = 0;   // most streaming-buffer bytes one submission used
+	u64 vertices = 0, indices = 0;   // vertices converted (all attributes), indices written
 };
 Stats take_stats();
 

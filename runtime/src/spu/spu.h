@@ -1,8 +1,15 @@
 // Cell SPU: interpreter, local store and MFC (DMA) for running SPU code from the game.
 #pragma once
 
+#if defined(_M_ARM64) || defined(__aarch64__)
+#include "host_sse.h"   // SSE intrinsics as NEON (sse2neon) on ARM64
+#else
+#include <smmintrin.h>
+#endif
+
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "runtime/kernel.h"
 
@@ -64,8 +71,20 @@ struct SPU {
 
 	u32 ls32(u32 a) const { u32 v; std::memcpy(&v, &ls[a & LS_MASK & ~3u], 4); return std::byteswap(v); }
 	void set_ls32(u32 a, u32 v) { v = std::byteswap(v); std::memcpy(&ls[a & LS_MASK & ~3u], &v, 4); }
-	Reg read_qw(u32 a) const;
-	void write_qw(u32 a, const Reg& v);
+	// Quadword loads and stores. Inline (and one byte shuffle each): they are the most
+	// frequent operations in recompiled SPU code.
+	Reg read_qw(u32 a) const {
+		Reg r;
+		__m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&ls[a & LS_MASK & ~15u]));
+		_mm_store_si128(reinterpret_cast<__m128i*>(r.w), _mm_shuffle_epi8(v, word_swap()));
+		return r;
+	}
+	void write_qw(u32 a, const Reg& v) {
+		__m128i x = _mm_shuffle_epi8(_mm_load_si128(reinterpret_cast<const __m128i*>(v.w)), word_swap());
+		_mm_storeu_si128(reinterpret_cast<__m128i*>(&ls[a & LS_MASK & ~15u]), x);
+	}
+	// big-endian words in memory <-> host-order words in a Reg
+	static __m128i word_swap() { return _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12); }
 };
 
 // `entered`: run_until_in() reached [lo, hi) (compiled code takes over from there)
@@ -74,12 +93,21 @@ enum class StopReason { stop, halt, error, entered };
 // Run from spu.pc until a `stop` instruction (its signal code in *code) or an error.
 StopReason run(SPU& spu, u32* code, u64 max_instructions = 2'000'000'000ull);
 
-// Same, but also returns `entered` once pc reaches [lo, hi) after at least one instruction.
-StopReason run_until_in(SPU& spu, u32* code, u64 max_instructions, u32 lo, u32 hi);
+// Same, but also returns `entered` once pc reaches [lo, hi) after at least one instruction
+// (and, given `entries`, only at an address whose bit is set: bit i is lo + 4 * i).
+StopReason run_until_in(SPU& spu, u32* code, u64 max_instructions, u32 lo, u32 hi, const u64* entries = nullptr);
+
+// Debugging: runs the one instruction at s.pc. Returns 0, or 1 + StopReason if it stopped.
+u32 step(SPU& spu, u32* code);
 
 // Serializes the 128-byte atomic MFC commands; host code updating a structure the
 // SPU program accesses with GETLLAR/PUTLLC takes it too.
 std::mutex& atomic_lock();
+
+// Debugging: while set, every plain DMA transfer of the calling thread's SPU is
+// appended here (not the atomic commands), for checking that jobs are independent.
+struct DmaRecord { u32 ea, size; bool put; u64 hash = 0; };   // hash: FNV-1a of what a GET read
+extern thread_local std::vector<DmaRecord>* t_dma_log;
 
 // The 32-bit stop instruction for a given signal code (for planting return traps).
 constexpr u32 stop_instruction(u32 code) { return code & 0x3FFF; }

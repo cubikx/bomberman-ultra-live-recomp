@@ -3,11 +3,17 @@
 Each instruction becomes a call to spu::exec<OP>(...) from runtime/src/spu/spu_ops.h
 with the instruction word and pc as constants, so the interpreter and the
 recompiled code share one definition of every instruction. Direct branches become
-gotos; indirect branches go through a switch over every instruction address.
-An address outside the binary (e.g. the job's return trap) returns to the
-caller, which continues in the interpreter.
+gotos; indirect branches go through a switch over the entry points: branch
+targets, return addresses, and code addresses found in immediates and data words.
+Only those are labels, so the compiler can keep SPU registers in host registers
+between them (it is told nothing else touches the register file). A jump to an
+address that is not an entry point, or outside the binary (e.g. the job's return
+trap), returns to the caller, which continues in the interpreter until it reaches
+an entry point again (the table of entry points is generated too).
 
-usage: python -I recomp/spu_recompile.py <EBOOT.elf> <ea> <size> <ls_base> <entry> <name> <out_dir>
+--every-entry makes every instruction an entry point (slower code; for debugging).
+
+usage: python -I recomp/spu_recompile.py <EBOOT.elf> <ea> <size> <ls_base> <entry> <name> <out_dir> [--every-entry]
   e.g. python -I recomp/spu_recompile.py NPUB30051/USRDIR/EBOOT.elf 0x1A1F00 42240 0x1000 0x1010 job_1a1f00 game/generated/spu
 """
 import os
@@ -65,6 +71,7 @@ def fnv1a(data):
 
 def main():
     elf_path, ea, size, ls_base, entry, name, out_dir = sys.argv[1:8]
+    every_entry = "--every-entry" in sys.argv[8:]
     ea, size, ls_base, entry = int(ea, 0), int(size, 0), int(ls_base, 0), int(entry, 0)
     elf = Elf(open(elf_path, "rb").read())
     off = elf.v2o(ea)
@@ -81,11 +88,12 @@ def main():
     def in_range(a):
         return ls_base <= a < end
 
-    # Every decodable instruction is an entry point: SPU code computes jump targets
-    # (relative jump tables, addresses after unconditional branches) that no
-    # heuristic finds reliably, and with registers in memory the extra labels cost
-    # little. The scan below still documents where the direct targets are.
-    labels = {entry} | {pc for pc, _, op in insns if op != "OP_INVALID"}
+    # Entry points: what branches and code pointers can reach. SPU code can also compute
+    # targets no scan finds (relative jump tables); those run in the interpreter until
+    # the next entry point, which costs time but not correctness.
+    labels = {entry}
+    if every_entry:
+        labels |= {pc for pc, _, op in insns if op != "OP_INVALID"}
     for pc, w, op in insns:
         i16 = (w >> 7) & 0xFFFF
         if op in DIRECT or op in DIRECT_COND:
@@ -93,8 +101,8 @@ def main():
             t = ((pc if rel else 0) + (sext16(i16) << 2)) & LS_MASK
             if in_range(t):
                 labels.add(t)
-        if op in LINKS and in_range(pc + 4):
-            labels.add(pc + 4)
+        if (op in LINKS or op in ("STOP", "STOPD")) and in_range(pc + 4):
+            labels.add(pc + 4)   # return address / where a stopped program resumes
         if in_range(w) and w % 4 == 0:   # possible jump table entry or code pointer
             labels.add(w)
         # code addresses built with immediates (function pointers, computed returns)
@@ -105,6 +113,17 @@ def main():
             imm = i16
         if imm is not None and in_range(imm) and imm % 4 == 0:
             labels.add(imm)
+
+    # Code after an unconditional jump is only reached by some other jump: computed targets
+    # (relative jump tables, function pointers built with arithmetic) land on such block
+    # starts. Nothing falls through into them, so making them labels costs nothing.
+    after_jump = False
+    for pc, w, op in insns:
+        if after_jump:
+            labels.add(pc)
+            after_jump = op in ("NOP", "LNOP")   # padding: the block starts after it
+        if op in ("BR", "BRA", "BI", "IRET", "STOP", "STOPD"):
+            after_jump = True
 
     lines = []
     emit = lines.append
@@ -136,6 +155,13 @@ def main():
     emit("\tdefault: return 0;")
     emit("\t}")
 
+    bits = [0] * ((len(insns) + 63) // 64)
+    for a in labels:
+        if in_range(a):
+            i = (a - ls_base) >> 2
+            bits[i >> 6] |= 1 << (i & 63)
+    entry_bits = ",".join(f"0x{b:x}ull" for b in bits)
+
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"spu_{name}.cpp")
     with open(path, "w", newline="\n") as f:
@@ -147,8 +173,8 @@ def main():
 namespace spu {{
 namespace {{
 
-u32 run_{name}(SPU& s, u32* code) {{
-	Reg* r = s.r;
+// r is s.r; nothing else reads or writes the registers while this runs.
+u32 body(SPU& s, Reg* __restrict r, u32* code) {{
 	u32 next;
 	goto dispatch;
 """)
@@ -156,7 +182,12 @@ u32 run_{name}(SPU& s, u32* code) {{
         f.write(f"""
 }}
 
-const CompiledRegistrar registrar({{"{name}", 0x{ea:08x}, {size}, 0x{ls_base:05x}, 0x{fnv1a(data):016x}ull, run_{name}}});
+u32 run_{name}(SPU& s, u32* code) {{ return body(s, s.r, code); }}
+
+// bit i: instruction word i (LS 0x{ls_base:05x} + 4 * i) is an entry point
+const u64 entries[] = {{{entry_bits}}};
+
+const CompiledRegistrar registrar({{"{name}", 0x{ea:08x}, {size}, 0x{ls_base:05x}, 0x{fnv1a(data):016x}ull, run_{name}, entries}});
 
 }} // namespace
 }} // namespace spu

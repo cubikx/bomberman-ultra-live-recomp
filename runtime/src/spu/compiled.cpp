@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace spu {
 namespace {
@@ -20,6 +21,7 @@ std::map<u32, Entry>& registry() {   // by guest address; filled by static const
 	return r;
 }
 std::mutex g_lock;
+const bool g_log_misses = env_flag("SPU_LOG_MISSES");   // jumps the recompiler did not find (one line each)
 
 u64 fnv1a(const u8* p, u32 n) {
 	u64 h = 0xcbf29ce484222325ull;
@@ -41,12 +43,16 @@ void copy_state(SPU& d, const SPU& s) {
 }
 
 // SPU_VERIFY: compare a compiled run against the interpreter from the same start
-void verify(const SPU& before, const SPU& compiled, StopReason why, u32 code, u32 max_instructions) {
-	static u64 runs = 0, mismatches = 0;
+void verify(const SPU& before, const SPU& compiled, StopReason why, u32 code, u32 max_instructions,
+            const std::vector<DmaRecord>& compiled_dma) {
+	static u64 runs = 0, mismatches = 0, input_changed = 0;
 	auto ref = std::make_unique<SPU>();
 	copy_state(*ref, before);
 	u32 ref_code = 0;
+	std::vector<DmaRecord> ref_dma;
+	t_dma_log = &ref_dma;
 	StopReason ref_why = run(*ref, &ref_code, max_instructions);
+	t_dma_log = nullptr;
 	runs++;
 	bool same = ref_why == why && ref_code == code && ref->pc == compiled.pc;
 	int bad_reg = -1;
@@ -60,9 +66,69 @@ void verify(const SPU& before, const SPU& compiled, StopReason why, u32 code, u3
 		                               (unsigned long long)mismatches);
 		return;
 	}
-	if (mismatches++ < 10)
-		LOG_ERROR("spu verify: mismatch (stop %d/%d, code %x/%x, pc %05x/%05x, first reg %d, first LS 0x%05x)",
-		          int(ref_why), int(why), ref_code, code, ref->pc, compiled.pc, bad_reg, bad_ls);
+	// main memory a GET read changed between the two runs (another thread wrote it):
+	// the runs had different inputs, so a difference says nothing about the compiled code
+	bool same_input = compiled_dma.size() == ref_dma.size();
+	for (size_t i = 0; same_input && i < ref_dma.size(); i++)
+		same_input = compiled_dma[i].ea == ref_dma[i].ea && compiled_dma[i].size == ref_dma[i].size &&
+		             compiled_dma[i].hash == ref_dma[i].hash;
+	if (!same_input) {
+		if (input_changed++ < 3) LOG_INFO("spu verify: a run's DMA input changed before it could be checked; skipped");
+		return;
+	}
+	// Differences only in which NaN a float operation returned: the IEEE operations the SPU
+	// float instructions are built on leave that open, and the compiler may reorder operands
+	// (the real SPU has no NaNs at all, so neither result is more correct).
+	auto is_nan = [](u32 v) { return (v & 0x7F800000u) == 0x7F800000u && (v & 0x007FFFFFu); };
+	bool nan_only = ref_why == why && ref_code == code && ref->pc == compiled.pc;
+	for (int i = 0; i < 128 && nan_only; i++)
+		for (int k = 0; k < 4 && nan_only; k++)
+			if (ref->r[i].w[k] != compiled.r[i].w[k])
+				nan_only = is_nan(ref->r[i].w[k]) && is_nan(compiled.r[i].w[k]);
+	for (u32 a = 0; a < LS_SIZE && nan_only; a += 4)
+		if (ref->ls32(a) != compiled.ls32(a)) nan_only = is_nan(ref->ls32(a)) && is_nan(compiled.ls32(a));
+	if (nan_only) {
+		static u64 nan_runs = 0;
+		if (nan_runs++ % 100 == 0)
+			LOG_INFO("spu verify: %llu runs differed only in NaN sign/payload (not counted as mismatches)",
+			         (unsigned long long)nan_runs);
+		return;
+	}
+	if (mismatches++ < 10) {
+		u32 n_bad = 0, last_bad = 0;
+		for (u32 a = 0; a < LS_SIZE; a += 16)
+			if (std::memcmp(&ref->ls[a], &compiled.ls[a], 16)) n_bad++, last_bad = a;
+		LOG_ERROR("spu verify: mismatch (stop %d/%d, code %x/%x, pc %05x/%05x, first reg %d, LS 0x%05x..0x%05x, %u "
+		          "quadwords, executed %llu in the interpreter)",
+		          int(ref_why), int(why), ref_code, code, ref->pc, compiled.pc, bad_reg, bad_ls, last_bad, n_bad,
+		          (unsigned long long)compiled.executed);
+		if (bad_ls < LS_SIZE && mismatches <= 3) {
+			// replay in the interpreter one instruction at a time; report what writes that quadword
+			auto st = std::make_unique<SPU>();
+			copy_state(*st, before);
+			u8 last[16];
+			std::memcpy(last, &st->ls[bad_ls], 16);
+			u32 c = 0;
+			for (u32 n = 0; n < max_instructions; n++) {
+				u32 pc = st->pc;
+				u32 w = st->ls32(pc);
+				Reg regs_before[128];
+				std::memcpy(regs_before, st->r, sizeof regs_before);
+				if (step(*st, &c)) break;
+				if (std::memcmp(last, &st->ls[bad_ls], 16)) {
+					std::memcpy(last, &st->ls[bad_ls], 16);
+					LOG_ERROR("spu verify:   pc 0x%05x (word %08x) wrote %08x %08x %08x %08x; source register r%u was "
+					          "%08x %08x %08x %08x", pc, w, st->ls32(bad_ls), st->ls32(bad_ls + 4), st->ls32(bad_ls + 8),
+					          st->ls32(bad_ls + 12), w & 0x7F, regs_before[w & 0x7F].w[0], regs_before[w & 0x7F].w[1],
+					          regs_before[w & 0x7F].w[2], regs_before[w & 0x7F].w[3]);
+				}
+			}
+		}
+		if (bad_ls < LS_SIZE)
+			LOG_ERROR("spu verify:   at 0x%05x compiled %08x %08x %08x %08x, interpreter %08x %08x %08x %08x", bad_ls,
+			          compiled.ls32(bad_ls), compiled.ls32(bad_ls + 4), compiled.ls32(bad_ls + 8), compiled.ls32(bad_ls + 12),
+			          ref->ls32(bad_ls), ref->ls32(bad_ls + 4), ref->ls32(bad_ls + 8), ref->ls32(bad_ls + 12));
+	}
 }
 
 } // namespace
@@ -92,9 +158,12 @@ StopReason run_program(SPU& s, u32 ea, u32 size, u32 ls_base, u32* code, u64 max
 	static const bool check_jobs = env_flag("SPU_VERIFY");
 	bool check = check_jobs && !s.host;
 	std::unique_ptr<SPU> before;
+	std::vector<DmaRecord> dma;
+	std::vector<DmaRecord>* outer_log = t_dma_log;
 	if (check) {
 		before = std::make_unique<SPU>();
 		copy_state(*before, s);
+		t_dma_log = &dma;
 	}
 	u32 lo = p->ls_base, hi = p->ls_base + p->size;
 	StopReason why;
@@ -103,20 +172,26 @@ StopReason run_program(SPU& s, u32 ea, u32 size, u32 ls_base, u32* code, u64 max
 			why = StopReason(status - 1);
 			break;
 		}
-		// left the compiled code (the return trap, kernel stubs): interpret until it comes back
+		// left the compiled code (the return trap, kernel stubs, or an address the recompiler
+		// did not find as an entry point): interpret until it reaches an entry point again
 		u32 pc = s.pc;
-		if (pc >= lo && pc < hi) {
+		if (pc >= lo && pc < hi && g_log_misses) {
 			std::lock_guard lock(g_lock);
 			static std::map<u32, bool> logged;
 			if (!logged[pc]) {
 				logged[pc] = true;
-				LOG_WARN("spu: %s jumped to 0x%05x, which has no compiled entry; interpreting it", p->name, pc);
+				LOG_INFO("spu: %s jumped to 0x%05x, which is not a compiled entry point; interpreting from there",
+				         p->name, pc);
 			}
 		}
-		why = run_until_in(s, code, max_instructions, lo, hi);
+		why = run_until_in(s, code, max_instructions, lo, hi, p->entries);
 		if (why != StopReason::entered) break;
 	}
-	if (check) verify(*before, s, why, code ? *code : 0, u32(max_instructions));
+	if (check) {
+		t_dma_log = outer_log;
+		if (outer_log) outer_log->insert(outer_log->end(), dma.begin(), dma.end());
+		verify(*before, s, why, code ? *code : 0, u32(max_instructions), dma);
+	}
 	return why;
 }
 

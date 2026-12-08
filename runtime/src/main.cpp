@@ -33,12 +33,14 @@ namespace fs = std::filesystem;
 
 static void usage() {
 	std::fprintf(stderr,
-	             "usage: bomberman [--game <dir>] [--user <dir>] [--live <dir>] [--log <file>] [--trace]\n"
+	             "usage: bomberman [--game <dir>] [--user <dir>] [--live <dir>] [--log <file>] [--trace] [--benchmark]\n"
 	             "  --game   game folder containing USRDIR/EBOOT.elf (default: game beside the executable)\n"
 	             "  --user   folder for settings, saves and trophies (default: user beside the executable)\n"
 	             "  --live   Bomberman LIVE files for presentation = live (default: live beside the executable)\n"
 	             "  --log    where the log goes when settings.ini has log_file = on (default: logs/bomberman.log\n"
-	             "           next to the user folder); the last five are kept as <file>.1 to .5\n");
+	             "           next to the user folder); the last five are kept as <file>.1 to .5\n"
+	             "  --benchmark  run as fast as the PC allows (no 60 fps cap, no vsync) and show the frame rate\n"
+	             "           in the window title and on the console; the game itself runs faster too\n");
 }
 
 // The game is a windowed program on Windows, so starting it opens no console. Run from a terminal,
@@ -95,6 +97,7 @@ int main(int argc, char** argv) {
 	fs::path game = base / "game", user = base / "user", live = base / "live";
 	u32 watch_addr = 0;
 	u64 dump_frame = 0, dump_count = 1, dump_step = 1;
+	bool benchmark = false;
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
 		if (a == "--game" && i + 1 < argc) game = argv[++i];
@@ -102,6 +105,7 @@ int main(int argc, char** argv) {
 		else if (a == "--live" && i + 1 < argc) live = argv[++i];
 		else if (a == "--log" && i + 1 < argc) log = argv[++i];
 		else if (a == "--trace") log_set_level(LogLevel::trace);
+		else if (a == "--benchmark") benchmark = true;
 		else if (a == "--dump-frame" && i + 1 < argc) dump_frame = std::stoull(argv[++i]);
 		else if (a == "--dump-count" && i + 1 < argc) dump_count = std::stoull(argv[++i]);
 		else if (a == "--dump-step" && i + 1 < argc) dump_step = std::stoull(argv[++i]);
@@ -160,7 +164,16 @@ int main(int argc, char** argv) {
 	hle_bind_imports();
 
 	// The window and its event loop own the host main thread; the game runs beside it.
+	if (benchmark) {
+		// the same as the RSX_UNTHROTTLED=1 debugging switch, read where frames are paced and presented
+#ifdef _WIN32
+		_putenv_s("RSX_UNTHROTTLED", "1");
+#else
+		setenv("RSX_UNTHROTTLED", "1", 1);
+#endif
+	}
 	video::init("Bomberman ULTRA", 1280, 720);
+	if (benchmark) video::show_fps(&rsx::frames);
 	g_debug_watch_addr = watch_addr;
 	if (dump_frame) rsx::set_dump_frame(dump_frame, dump_count, dump_step);
 	std::thread game_thread([info] {

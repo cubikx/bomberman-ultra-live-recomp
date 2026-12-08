@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "debug/wait_stats.h"
 #include "runtime/kernel.h"
 
 #ifdef _WIN32
@@ -161,6 +162,7 @@ bool g_enabled = false;
 } // namespace
 
 void register_current_thread(const char* name) {
+	wait_stats::set_thread_name(name);
 #ifdef _WIN32
 	auto* t = new Thread;   // lives for the whole run
 	t->name = name;

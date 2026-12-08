@@ -17,6 +17,9 @@
 
 namespace spu {
 
+// The helpers below run inside every recompiled instruction: they must not become calls.
+#define SPU_ALWAYS_INLINE __attribute__((always_inline)) inline
+
 #define SPU_OP_LIST(X) \
 	/* RRR */ \
 	X(SELB) X(SHUFB) X(MPYA) X(FNMS) X(FMA) X(FMS) \
@@ -60,59 +63,83 @@ u32 read_channel(SPU& s, u32 ch);
 void write_channel(SPU& s, u32 ch, u32 v);
 u32 channel_count(SPU& s, u32 ch);
 
-inline s32 sext(u32 v, u32 bits) { return s32(v << (32 - bits)) >> (32 - bits); }
+SPU_ALWAYS_INLINE s32 sext(u32 v, u32 bits) { return s32(v << (32 - bits)) >> (32 - bits); }
 
 // A register as one 128-bit integer (byte 0, the most significant, is w[0]'s top byte)
 using u128 = unsigned __int128;
-inline u128 to_u128(const Reg& a) { return (u128(a.d(0)) << 64) | a.d(1); }
-inline Reg from_u128(u128 v) {
+SPU_ALWAYS_INLINE u128 to_u128(const Reg& a) { return (u128(a.d(0)) << 64) | a.d(1); }
+SPU_ALWAYS_INLINE Reg from_u128(u128 v) {
 	Reg r;
 	r.set_d(0, u64(v >> 64));
 	r.set_d(1, u64(v));
 	return r;
 }
 
-// whole-quadword byte shifts (byte 0 is the most significant)
-inline Reg qw_shl_bytes(const Reg& a, u32 n) { return n >= 16 ? Reg{} : from_u128(to_u128(a) << (8 * n)); }
-inline Reg qw_shr_bytes(const Reg& a, u32 n) { return n >= 16 ? Reg{} : from_u128(to_u128(a) >> (8 * n)); }
-inline Reg qw_rot_bytes(const Reg& a, u32 n) {
-	n &= 15;
-	u128 v = to_u128(a);
-	return n ? from_u128((v << (8 * n)) | (v >> (128 - 8 * n))) : a;
+// A register as an SSE vector, as it lies in host memory: SPU byte i is host byte i ^ 3
+// (each word is little-endian).
+SPU_ALWAYS_INLINE __m128i vload(const Reg& a) { return _mm_load_si128(reinterpret_cast<const __m128i*>(a.w)); }
+SPU_ALWAYS_INLINE Reg vreg(__m128i v) {
+	Reg r;
+	_mm_store_si128(reinterpret_cast<__m128i*>(r.w), v);
+	return r;
+}
+// host byte position of each SPU byte (and the reverse: the mapping is its own inverse)
+SPU_ALWAYS_INLINE __m128i spu_byte_order() { return _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12); }
+
+// whole-quadword byte shifts (byte 0 is the most significant), as one byte shuffle:
+// result SPU byte i is SPU byte i + n (shl), i - n (shr) or (i + n) & 15 (rotate) of a.
+// Index bytes with the top bit set make pshufb write zero.
+SPU_ALWAYS_INLINE Reg qw_shl_bytes(const Reg& a, u32 n) {   // n < 32
+	__m128i src = _mm_add_epi8(spu_byte_order(), _mm_set1_epi8(char(n)));   // SPU index, 0..46
+	__m128i out = _mm_cmpgt_epi8(src, _mm_set1_epi8(15));
+	__m128i idx = _mm_or_si128(_mm_xor_si128(src, _mm_set1_epi8(3)), out);
+	return vreg(_mm_shuffle_epi8(vload(a), idx));
+}
+SPU_ALWAYS_INLINE Reg qw_shr_bytes(const Reg& a, u32 n) {   // n < 32
+	__m128i src = _mm_sub_epi8(spu_byte_order(), _mm_set1_epi8(char(n)));   // SPU index, -31..15
+	return vreg(_mm_shuffle_epi8(vload(a), _mm_xor_si128(src, _mm_set1_epi8(3))));   // negative: top bit set
+}
+SPU_ALWAYS_INLINE Reg qw_rot_bytes(const Reg& a, u32 n) {
+	__m128i src = _mm_and_si128(_mm_add_epi8(spu_byte_order(), _mm_set1_epi8(char(n & 15))), _mm_set1_epi8(15));
+	return vreg(_mm_shuffle_epi8(vload(a), _mm_xor_si128(src, _mm_set1_epi8(3))));
 }
 
-// SHUFB with SSSE3/SSE4.1. Host words are little-endian, so SPU byte i lives at
-// host byte i ^ 3; swap into SPU byte order, shuffle, swap back.
-inline Reg shufb(const Reg& a, const Reg& b, const Reg& c) {
-	const __m128i swap = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
-	__m128i va = _mm_shuffle_epi8(_mm_load_si128(reinterpret_cast<const __m128i*>(a.w)), swap);
-	__m128i vb = _mm_shuffle_epi8(_mm_load_si128(reinterpret_cast<const __m128i*>(b.w)), swap);
-	__m128i vc = _mm_shuffle_epi8(_mm_load_si128(reinterpret_cast<const __m128i*>(c.w)), swap);
-	__m128i idx = _mm_and_si128(vc, _mm_set1_epi8(0x0F));
+// SHUFB as one pshufb per source. Result SPU byte i comes from control SPU byte i, which
+// sits at the same host position as result byte i, so the control needs no reordering;
+// the source byte it names (SPU byte k of a:b) is host byte k ^ 3.
+SPU_ALWAYS_INLINE Reg shufb(const Reg& a, const Reg& b, const Reg& c) {
+	__m128i vc = vload(c);
+	__m128i idx = _mm_xor_si128(_mm_and_si128(vc, _mm_set1_epi8(0x0F)), _mm_set1_epi8(3));
 	__m128i pick_b = _mm_cmpeq_epi8(_mm_and_si128(vc, _mm_set1_epi8(0x10)), _mm_set1_epi8(0x10));
-	__m128i v = _mm_blendv_epi8(_mm_shuffle_epi8(va, idx), _mm_shuffle_epi8(vb, idx), pick_b);
+	__m128i v = _mm_blendv_epi8(_mm_shuffle_epi8(vload(a), idx), _mm_shuffle_epi8(vload(b), idx), pick_b);
 	// control bytes 10xxxxxx -> 0x00, 110xxxxx -> 0xFF, 111xxxxx -> 0x80
 	__m128i is_c0 = _mm_cmpeq_epi8(_mm_and_si128(vc, _mm_set1_epi8(char(0xC0))), _mm_set1_epi8(char(0xC0)));
 	__m128i is_e0 = _mm_cmpeq_epi8(_mm_and_si128(vc, _mm_set1_epi8(char(0xE0))), _mm_set1_epi8(char(0xE0)));
 	__m128i special = _mm_blendv_epi8(is_c0, _mm_set1_epi8(char(0x80)), is_e0);
-	v = _mm_blendv_epi8(v, special, vc);   // blendv tests the top bit of each control byte
-	Reg r;
-	_mm_store_si128(reinterpret_cast<__m128i*>(r.w), _mm_shuffle_epi8(v, swap));
-	return r;
+	return vreg(_mm_blendv_epi8(v, special, vc));   // blendv tests the top bit of each control byte
 }
-inline Reg qw_shl_bits(const Reg& a, u32 n) {   // n < 8
+
+// population count of every byte (byte order does not matter)
+SPU_ALWAYS_INLINE Reg cntb(const Reg& a) {
+	const __m128i nibble = _mm_setr_epi8(0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4);
+	__m128i v = vload(a), low = _mm_set1_epi8(0x0F);
+	__m128i lo = _mm_shuffle_epi8(nibble, _mm_and_si128(v, low));
+	__m128i hi = _mm_shuffle_epi8(nibble, _mm_and_si128(_mm_srli_epi16(v, 4), low));
+	return vreg(_mm_add_epi8(lo, hi));
+}
+SPU_ALWAYS_INLINE Reg qw_shl_bits(const Reg& a, u32 n) {   // n < 8
 	if (!n) return a;
 	Reg r;
 	for (int i = 0; i < 4; i++) r.w[i] = (a.w[i] << n) | (i < 3 ? a.w[i + 1] >> (32 - n) : 0);
 	return r;
 }
-inline Reg qw_shr_bits(const Reg& a, u32 n) {
+SPU_ALWAYS_INLINE Reg qw_shr_bits(const Reg& a, u32 n) {
 	if (!n) return a;
 	Reg r;
 	for (int i = 0; i < 4; i++) r.w[i] = (a.w[i] >> n) | (i > 0 ? a.w[i - 1] << (32 - n) : 0);
 	return r;
 }
-inline Reg qw_rot_bits(const Reg& a, u32 n) {
+SPU_ALWAYS_INLINE Reg qw_rot_bits(const Reg& a, u32 n) {
 	if (!n) return a;
 	Reg r;
 	for (int i = 0; i < 4; i++) r.w[i] = (a.w[i] << n) | (a.w[(i + 1) & 3] >> (32 - n));
@@ -120,7 +147,7 @@ inline Reg qw_rot_bits(const Reg& a, u32 n) {
 }
 
 // insertion control masks (cbd/chd/cwd/cdd)
-inline Reg insert_control(u32 t, u32 size) {
+SPU_ALWAYS_INLINE Reg insert_control(u32 t, u32 size) {
 	Reg r;
 	for (u32 i = 0; i < 16; i++) r.set_byte(i, u8(0x10 + i));
 	t &= 16 - size;
@@ -128,21 +155,24 @@ inline Reg insert_control(u32 t, u32 size) {
 	return r;
 }
 
-inline float f_from_int(s64 v, int shift) { return float(std::ldexp(double(v), -shift)); }
+// 2^e as a double, for |e| < 1023: the same as std::ldexp(1.0, e), without the CRT call.
+// The conversions below scale by at most 2^173 (in) and 2^-155 (out), so x * pow2(e)
+// stays a normal double and is exact, like ldexp.
+SPU_ALWAYS_INLINE double pow2(int e) { return std::bit_cast<double>(u64(e + 1023) << 52); }
 
-inline s32 sat_s32(double v) {
+SPU_ALWAYS_INLINE float f_from_int(s64 v, int shift) { return float(double(v) * pow2(-shift)); }
+
+SPU_ALWAYS_INLINE s32 sat_s32(double v) {
 	if (std::isnan(v)) return 0;
 	if (v >= 2147483647.0) return INT32_MAX;
 	if (v <= -2147483648.0) return INT32_MIN;
 	return s32(v);
 }
-inline u32 sat_u32(double v) {
+SPU_ALWAYS_INLINE u32 sat_u32(double v) {
 	if (std::isnan(v) || v <= 0) return 0;
 	if (v >= 4294967295.0) return UINT32_MAX;
 	return u32(v);
 }
-
-#define SPU_ALWAYS_INLINE __attribute__((always_inline)) inline
 
 // Execute instruction word w (opcode OP) at pc. `next` holds pc + 4 on entry; branches
 // change it. Returns 0 to continue, or 1 + StopReason to stop (s.pc is then set).
@@ -418,7 +448,7 @@ SPU_ALWAYS_INLINE u32 exec(SPU& s, Reg* r, u32 w, u32 pc, u32& next, u32* code) 
 		for (int i = 0; i < 4; i++) res.w[i] = std::countl_zero(A.w[i]); t = res;
 	}
 	else if constexpr (OP == CNTB) {
-		for (u32 i = 0; i < 16; i++) res.set_byte(i, u8(std::popcount(A.byte(i)))); t = res;
+		t = cntb(A);
 	}
 	else if constexpr (OP == XSBH) {
 		for (u32 i = 0; i < 8; i++) res.set_half(i, u16(s16(s8(A.half(i))))); t = res;
@@ -661,10 +691,21 @@ SPU_ALWAYS_INLINE u32 exec(SPU& s, Reg* r, u32 w, u32 pc, u32& next, u32* code) 
 		for (int i = 0; i < 4; i++) res.w[i] = std::fabs(A.f(i)) > std::fabs(B.f(i)) ? ~0u : 0; t = res;
 	}
 	else if constexpr (OP == CFLTS) {
-		{ int sc = 173 - int((w >> 14) & 0xFF); for (int i = 0; i < 4; i++) res.w[i] = u32(sat_s32(std::ldexp(double(A.f(i)), sc))); t = res; }
+		int sc = 173 - int((w >> 14) & 0xFF);
+		if (sc >= -126 && sc <= 127) {
+			// in single precision: scaling by 2^sc is exact unless the product leaves the normal
+			// range, and then it is below 1 (truncates to 0 either way) or saturates either way
+			__m128 v = _mm_mul_ps(_mm_castsi128_ps(vload(A)), _mm_castsi128_ps(_mm_set1_epi32((sc + 127) << 23)));
+			__m128i r = _mm_cvttps_epi32(v);   // out of range and NaN -> 0x80000000 (INT32_MIN)
+			r = _mm_blendv_epi8(r, _mm_set1_epi32(INT32_MAX), _mm_castps_si128(_mm_cmpge_ps(v, _mm_set1_ps(2147483648.0f))));
+			t = vreg(_mm_and_si128(r, _mm_castps_si128(_mm_cmpord_ps(v, v))));   // NaN -> 0
+		} else {
+			for (int i = 0; i < 4; i++) res.w[i] = u32(sat_s32(double(A.f(i)) * pow2(sc)));
+			t = res;
+		}
 	}
 	else if constexpr (OP == CFLTU) {
-		{ int sc = 173 - int((w >> 14) & 0xFF); for (int i = 0; i < 4; i++) res.w[i] = sat_u32(std::ldexp(double(A.f(i)), sc)); t = res; }
+		{ int sc = 173 - int((w >> 14) & 0xFF); for (int i = 0; i < 4; i++) res.w[i] = sat_u32(double(A.f(i)) * pow2(sc)); t = res; }
 	}
 	else if constexpr (OP == CSFLT) {
 		{ int sc = 155 - int((w >> 14) & 0xFF); for (int i = 0; i < 4; i++) res.set_f(i, f_from_int(s32(A.w[i]), sc)); t = res; }

@@ -45,6 +45,22 @@ void precise_sleep_until(steady_clock::time_point t) {
 #endif
 }
 
+void short_sleep_us(u64 us) {
+#ifdef _WIN32
+	thread_local HANDLE timer =
+		CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+	LARGE_INTEGER due;
+	due.QuadPart = -s64(us * 10);   // relative, 100 ns units
+	if (timer && SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
+		WaitForSingleObject(timer, INFINITE);
+		return;
+	}
+	std::this_thread::yield();   // no high-resolution timer (Windows before 10 1803): don't sleep a tick
+#else
+	std::this_thread::sleep_for(microseconds(us));
+#endif
+}
+
 void precise_sleep_us(u64 us) {
 	if (!us) {
 		std::this_thread::yield();

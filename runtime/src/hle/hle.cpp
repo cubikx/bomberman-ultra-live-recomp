@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "debug/wait_stats.h"
 #include "runtime/kernel.h"
 
 namespace {
@@ -36,7 +37,10 @@ void hle_bind_imports() {
 
 void ppu_hle_call(PPUContext& ctx, u32 index) {
 	if (HLEFunc fn = g_bound[index]) {
+		wait_stats::Scope timed(g_hle_imports[index].name);
+		wait_stats::event(g_hle_imports[index].name);
 		fn(ctx);
+		wait_stats::event("  returned", 0);
 		return;
 	}
 	if (!g_warned[index].exchange(true))
