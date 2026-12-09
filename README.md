@@ -14,53 +14,72 @@ look (see [Optional: Bomberman LIVE](#optional-bomberman-live)).
 
 ## Features
 
-This port does more than run the game natively. It adds features the PS3 release never had.
-The switches named below are in `user\settings\settings.ini`.
+This port does more than run the game natively: it adds features the PS3 release never had.
+The settings named below are in `user\settings\settings.ini`; restart the game after changing one.
 
 **Sharper picture**
-- Renders at up to 4x the PS3's 1280x720 (5120x2880). The default is the PS3's own resolution; raise
-  it with `render_scale`, or set it to `auto` to pick a scale to suit your display.
-- Moves the match status bar up so it no longer covers the top of the arena (`hud_raise`).
-- Starts full screen (`fullscreen = off` for a window); F11 or Alt+Enter switches while playing.
+- Renders at a multiple of the PS3's 1280x720, set by `render_scale`: from `1` (the default, the
+  PS3 look) to `4` (5120x2880), in steps of `0.5`. `1.5` (1920x1080) suits a 1080p screen or a
+  laptop's integrated graphics; `2` to `4` are sharper but need a faster graphics card. `auto`
+  picks the smallest scale that fills your largest display (1080p: `1.5`, 1440p: `2`, 4K: `3`).
+- Starts full screen, where higher scales show their detail; `fullscreen = off` starts in a
+  1280x720 window instead. F11 or Alt+Enter switches while playing.
+- In a match, the status bar (player heads, wins and clock) sits higher than in the original, so
+  it no longer covers the top of the arena (`hud_raise = 36`, in pixels of 720; `0` for the
+  original position).
 
 **Player profiles**
 - Named profiles keep each person's costume and stats, and follow them to whichever controller
   they use. Controllers remember their profile.
-- Open the profile menu any time with the PS / Guide button or F1. A controller joining at Player
-  Select is prompted to select/create a profile.
-- Profile select screen allows players to 'grab' profile from another controller before the match 
-  begins.
+- Open the profile menu at any time with the PS / Guide button or F1. A controller that joins at
+  Player Select is asked to pick or create a profile.
+- On the profile screen, a player can take over a profile from another controller before the
+  match begins.
 - Profiles are locked during a match, and a disconnected controller frees its profile.
 
 **Smarter CPU players** (`cpu_ai = smart`, the default)
-- Ongoing development: they are still being tuned, so how they play will keep changing between
-  releases.
 - More realistic / human-like play. CPU players no longer bumble around aimlessly.
-- Easy, Normal and Hard adjusts their awareness and aggression. They will make mistakes based on 
-  their difficulty level as well.
-- They leave the costume pickup for the people playing.
-- Don't like it? Set `cpu_ai = original` for the game's original CPU players.
+- Easy, Normal and Hard set how aware and aggressive they are, and how often they make mistakes.
+- They leave the costume pickup for the human players.
+- Ongoing development: they are still being tuned, so how they play may be adjusted between
+  releases.
+- Set `cpu_ai = original` for the game's original CPU players.
 
-**Xbox 360 Features**
-- Custom Arenas, restored from the Xbox 360 version: save up to 3 setups of arena, rules and
-  power-ups, then pick them at Arena Select. (Requires XBOX 360 game files)
-- An optional Bomberman LIVE look, using your own Xbox 360 copy: its logo, title screen, voice,
-  A/B/X/Y prompts and wording (`presentation`). (Requires XBOX 360 game files)
+**From the Xbox 360 version** (needs your own Xbox 360 copy; see
+[Optional: Bomberman LIVE](#optional-bomberman-live))
+- Custom Arenas: save up to 3 setups of arena, rules and power-ups, then pick them at Arena
+  Select.
+- An optional Bomberman LIVE look: the 360 logo, title screen, voice, A/B/X/Y prompts and
+  wording (`presentation`).
 
-**Additional Features**
-- Costume pickups no longer get skipped when their spot is covered by a block
-  (`aggressive_costume_spawns`).
-- Customize Bomberman screen: the costume pieces you picked up this session are shown at the
-  top left, each with a NEW tag (`show_new_costumes`).
-- Xbox, PlayStation and other SDL-supported controllers, or the keyboard (`keyboard`).
+**Costumes**
+- The wardrobe icon (it unlocks a costume piece) appears about a minute into local matches of
+  2 minutes or more. The original game skips it whenever its spot is still covered by a block;
+  this port keeps trying other spots (`aggressive_costume_spawns = on`; `off` for the original
+  behaviour).
+- The Customize Bomberman screen shows the pieces the player on that controller picked up since
+  the game started, at the top left with a NEW tag under each, so you don't have to scroll
+  through the head, face and body lists to find them. It shows up to 6 (at most 3 from each
+  list); you still pick them in the lists as usual. Each profile (and each controller's guest)
+  keeps its own list until you quit the game (`show_new_costumes = on`; `off` for the original
+  screen).
+
+**Also**
+- Works with Xbox, PlayStation and other SDL-supported controllers, or the keyboard (`keyboard`).
 - Quit from a controller: hold L2 + R2 + Select + Start for 1 second, then confirm (`exit_combo`).
 - No "not connected to PSN" popup on Player Select.
 - Saves, settings and trophies are plain files in `user\`, so they are easy to back up or reset.
 - Trophies unlock for the person who earned them, with a notice in the game and a page in the
   profile menu.
 
-**Not yet implemented:** 
-- Online play. The game's PSN features are switched off, so this is currently local multiplayer only.
+**Multiplayer** is local only: up to 7 players on the same PC, each with a controller (or one on
+the keyboard). There is no online or LAN play.
+
+**Coming soon**
+- Linux and Steam Deck support. For now the port runs on Windows only.
+- Windows on Arm (ARM64) support. For now the port needs a 64-bit x86 (x64) PC.
+- Online play. The game's PSN features are switched off, so for now there is no play over the
+  internet or a local network.
 
 ---
 
@@ -75,39 +94,24 @@ The switches named below are in `user\settings\settings.ini`.
    downloaded just for this and deleted afterwards. A folder uses the RPCS3 it's in, an RPCS3
    folder you pick, or that download. Optionally pick your Xbox 360 copy too, for
    [Bomberman LIVE](#optional-bomberman-live): the game's Xbox Live Arcade package (the `LIVE` file
-   in `Content\0000000000000000\5841083F\000D0000`) or a folder as in Step A.
+   in `Content\0000000000000000\5841083F\000D0000`) or a folder as in
+   [Step A](#step-a-put-the-xbox-360-game-files-in-xbox360).
 3. Tick **Install the build tools** (it installs only what your PC is missing) and press Set Up.
    The game is built on your PC from your copy: 5 to 15 minutes the first time.
 4. Press Play. The game's settings are on its page in the launcher too.
 
-Updates are rebuilt by themselves, without asking for your copy again. The build files are deleted
+Updates are built automatically, without asking for your copy again. The build files are deleted
 once the game is built, so it takes about 200 MB of disk space. Your settings, saves and
 trophies are in the game's `recompdata\user\` folder (**Saves and settings** on its page).
 
-**Without RecompLauncher, in one command:** once the tools from [What you need](#what-you-need) are
-installed, `BombermanUltraLive.bat` does the decrypting and Steps 3 and 4 into `recompdata\` in
-this folder, and then starts the game. Give it your game's `.pkg` or its folder, for example RPCS3's:
-
-```powershell
-.\BombermanUltraLive.bat --prepare "--game=C:\RPCS3\dev_hdd0\game\NPUB30051"
-```
-
-```powershell
-.\BombermanUltraLive.bat
-```
-
-Options for the first command:
-- `"--rpcs3=<folder>"`: the RPCS3 to decrypt a game folder with, when the folder isn't inside one.
-- `--get-rpcs3`: download RPCS3 from its GitHub releases just for this. Needed for a `.pkg`.
-- `--install-tools`: install the missing tools with winget.
-- `"--xbox360=<folder or LIVE package>" --live-voice`: make the Bomberman LIVE files as well.
+Not using RecompLauncher? Follow the [manual install](#manual-install) below.
 
 ---
 
 ## What you need
 
 **To play**
-- Windows 10 or 11, 64-bit
+- Windows 10 or 11, 64-bit x86 (x64); ARM64 is not supported yet
 - A graphics card with Vulkan support (any NVIDIA / AMD / Intel GPU from the last ~10 years)
 - A controller (Xbox, PlayStation or other SDL-supported pad) or the keyboard
 
@@ -120,7 +124,7 @@ Options for the first command:
 - [Python](https://www.python.org/downloads/) 3.10 or newer (on `PATH` as `python`)
 - [Git](https://git-scm.com/download/win) (on `PATH`; to get this project and its updates)
 
-To install them all from PowerShell, run these one at a time:
+To install them all with winget, run these in PowerShell, one at a time:
 
 ```powershell
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
@@ -146,8 +150,8 @@ winget install --id Python.Python.3.13 -e
 winget install --id Git.Git -e
 ```
 
-Then open a **new** PowerShell window, so it sees the new tools, and check that each of these
-prints a version:
+Then close PowerShell and open a **new** window, so it finds the new tools. Check that each of
+these prints a version number:
 
 ```powershell
 cmake --version; ninja --version; python --version; git --version
@@ -158,12 +162,15 @@ volk, glslang, Dear ImGui and stb.
 
 ---
 
-## Setting up for the first time
+## Manual install
 
-Run the commands in PowerShell. After Step 1, all paths are relative to this project folder
-(the one containing `build.cmd`), and your terminal should be in that folder.
+Install everything in [What you need](#what-you-need) first. Run every command below in
+PowerShell. From Step 2 on, PowerShell must be in the project folder (the one containing
+`build.cmd`); Step 1 takes you there.
 
 ### Step 1: Get this project
+
+Download the project, then go into its folder:
 
 ```powershell
 git clone https://github.com/cubikx/bomberman-ultra-live-recomp.git
@@ -173,11 +180,40 @@ git clone https://github.com/cubikx/bomberman-ultra-live-recomp.git
 cd bomberman-ultra-live-recomp
 ```
 
-### Step 2: Put the PS3 game files in `NPUB30051\`
+> **Shortcut:** `BombermanUltraLive.bat` can do Steps 2 to 4 for you. Give it your game's `.pkg`
+> or its `NPUB30051` folder (for example RPCS3's):
+>
+> ```powershell
+> .\BombermanUltraLive.bat --prepare "--game=C:\RPCS3\dev_hdd0\game\NPUB30051"
+> ```
+>
+> It decrypts the game, recompiles and builds it into `recompdata\` in the project folder
+> (5 to 15 minutes the first time). After that, start the game with:
+>
+> ```powershell
+> .\BombermanUltraLive.bat
+> ```
+>
+> Add any of these to the `--prepare` command when you need them:
+> - `"--rpcs3=<folder>"`: the RPCS3 folder to decrypt with, when your game folder isn't inside one.
+> - `--get-rpcs3`: download RPCS3 from its GitHub releases just for this. Needed for a `.pkg`.
+> - `--install-tools`: install any missing build tools with winget.
+> - `"--xbox360=<folder or LIVE package>" --live-voice`: also make the
+>   [Bomberman LIVE](#optional-bomberman-live) files.
+>
+> To update later, run `git pull`, then the `--prepare` command again.
 
-1. Take the game's `NPUB30051` folder from your PS3 (or from your installed PSN copy). If you
-   have it as a `.zip` / `.7z`, **extract it**. The game cannot read it from an archive.
-2. Place it in this project folder, so you get:
+### Step 2: Add the PS3 game files
+
+You need the game's `NPUB30051` folder, **version 01.04**. RPCS3 shows the version in its game
+list.
+
+1. Find the folder:
+   - **In RPCS3:** `dev_hdd0\game\NPUB30051` inside your RPCS3 folder. If you only have the
+     `.pkg`, install it first with **File → Install Packages/Raps/Edats**.
+   - **On a PS3:** `dev_hdd0/game/NPUB30051`, copied to your PC (for example over FTP).
+   - **In a `.zip` / `.7z`:** extract it first. The game can't read it from an archive.
+2. Copy the folder into the project folder, so you have:
 
    ```
    NPUB30051\
@@ -190,13 +226,18 @@ cd bomberman-ultra-live-recomp
        Bman.bnk
    ```
 
-3. **Decrypt the executable.** `USRDIR\EBOOT.BIN` is encrypted; the port needs the decrypted
-   `EBOOT.elf` next to it. In [RPCS3](https://rpcs3.net/): **Utilities → Decrypt PS3 Binaries**,
-   select `USRDIR\EBOOT.BIN`. RPCS3 writes `EBOOT.elf`; make sure it ends up as
-   `NPUB30051\USRDIR\EBOOT.elf`. No `.rap` license file is needed for this game's executable.
-   From PowerShell, the same is: `& <RPCS3 folder>\rpcs3.exe --decrypt NPUB30051\USRDIR\EBOOT.BIN`.
+3. Decrypt the game's executable, `USRDIR\EBOOT.BIN`. The port needs the decrypted copy,
+   `EBOOT.elf`, next to it. No `.rap` license file is needed. Either:
+   - in [RPCS3](https://rpcs3.net/), choose **Utilities → Decrypt PS3 Binaries** and select
+     `NPUB30051\USRDIR\EBOOT.BIN`, or
+   - run this, with your RPCS3 folder in place of `C:\RPCS3`:
 
-   When done, `NPUB30051\USRDIR\EBOOT.elf` must exist. The game must be **version 01.04**.
+     ```powershell
+     & C:\RPCS3\rpcs3.exe --decrypt NPUB30051\USRDIR\EBOOT.BIN
+     ```
+
+4. Check that `NPUB30051\USRDIR\EBOOT.elf` now exists. If RPCS3 saved it somewhere else, move it
+   there.
 
 ### Step 3: Recompile the game code
 
@@ -214,8 +255,8 @@ python -I recomp/spu_recompile.py NPUB30051/USRDIR/EBOOT.elf 0x1A1F00 42240 0x10
 python -I recomp/spu_recompile.py NPUB30051/USRDIR/EBOOT.elf 0x18D280 0x14370 0x3000 0x3080 multistream game/generated/spu
 ```
 
-This writes C++ files to `game\generated\`. These files come from your copy of the game, so
-they stay on your PC. Only re-run the commands if the recompiler changes.
+They write C++ files to `game\generated\`. These files are made from your copy of the game, so
+keep them on your PC and don't share them.
 
 ### Step 4: Build
 
@@ -223,8 +264,8 @@ they stay on your PC. Only re-run the commands if the recompiler changes.
 cmd /c ".\build.cmd Release"
 ```
 
-This takes about 4 minutes on a 16-thread CPU, and longer on slower ones. The game ends up in
-`build\clang-Release\bomberman.exe`. The build also links, in that folder:
+This takes about 4 minutes on a 16-thread CPU, longer on slower ones. When it finishes, the game
+is `build\clang-Release\bomberman.exe`. The build also creates these links in that folder:
 
 | In `build\clang-Release\` | Points to | Holds |
 |---|---|---|
@@ -232,13 +273,17 @@ This takes about 4 minutes on a 16-thread CPU, and longer on slower ones. The ga
 | `user\` | `user\` | your settings, saves, trophies (created on first start) |
 | `live\` | `live\` | the optional Bomberman LIVE files |
 
+If the build stops with an error, see [Troubleshooting](#troubleshooting).
+
 ### Step 5: Play
+
+Start the game:
 
 ```powershell
 .\build\clang-Release\bomberman.exe
 ```
 
-On the first start the game creates `user\`:
+On the first start, the game creates the `user\` folder:
 
 ```
 user\
@@ -249,40 +294,30 @@ user\
   cache\                  files the game rebuilds by itself (safe to delete)
 ```
 
-Deleting any one of these folders resets just that part; the game starts cleanly without it.
+Deleting one of these folders resets just that part; the game starts cleanly without it. For
+what the main settings do, see [Features](#features).
 
-**Updating:** to get a newer version of this project, run `git pull`, then repeat Step 3 and
-Step 4.
+To play again later, run the same command, or see
+[Making a separate folder to play from](#making-a-separate-folder-to-play-from).
 
-**Sharper picture:** the game renders at a multiple of the PS3's 1280x720, set by `render_scale`
-in `settings.ini`, from `1` to `4` in steps of `0.5`. The default, `1`, is the PS3 look. `1.5`
-(1920x1080) suits a 1080p screen or a laptop's integrated graphics; `2` to `4` are sharper and
-need a faster graphics card; `auto` picks the smallest scale that fills your largest display
-(1080p: `1.5`, 1440p: `2`, 4K: `3`). Restart the game
-after changing it. The picture is scaled to the window, so higher scales show their detail full
-screen (the default; `fullscreen = off` starts in a 1280x720 window instead).
+### Updating
 
-**Benchmark:** `bomberman.exe --benchmark` runs as fast as your PC allows, with no 60 fps cap
+In the project folder, get the new version, then repeat [Step 3](#step-3-recompile-the-game-code)
+and [Step 4](#step-4-build):
+
+```powershell
+git pull
+```
+
+Your `NPUB30051\` and `user\` folders are kept.
+
+### Benchmark
+
+`bomberman.exe --benchmark` runs as fast as your PC allows, with no 60 fps cap
 and no vsync, and shows the frame rate in the window title (with `fullscreen = off`) and every
 5 seconds in the terminal you started it from. The game itself runs faster too, so it's for
 measuring, not playing. A graphics driver setting that forces vsync still caps it: turn vsync
 off for `bomberman.exe` in your driver's control panel to see the full speed.
-
-**Costume pickups:** the wardrobe icon (it unlocks a costume piece) appears about a minute
-into local matches of 2 minutes or more. The original game skips it whenever its spot is
-still covered by a block; this port keeps trying other spots
-(`aggressive_costume_spawns = on`). Set it to `off` for the original behaviour.
-
-**New costume pieces:** Customize Bomberman shows the pieces the player on that controller
-picked up since the game started, at the top left of the screen with a NEW tag under each,
-so you don't have to scroll through the head, face and body lists to find them. It shows up
-to 6 (at most 3 from each list) and only displays them: pick them in the lists as usual.
-Each profile (and each controller's guest) keeps its own list until you quit the game
-(`show_new_costumes = on`). Set it to `off` for the original screen.
-
-**Status bar:** in a match, the bar with the player heads, wins and clock sits higher than
-in the original game, so it no longer covers the top of the arena (`hud_raise = 36`, in
-pixels of 720). Set it to `0` for the original position.
 
 ---
 
@@ -314,23 +349,23 @@ Y = Triangle, LB/RB = L1/R1, LT/RT = L2/R2, Back = Select.
 
 ## Optional: Bomberman LIVE
 
-The PS3 game is the PS3 version of the Xbox 360 game *Bomberman LIVE*. With your own 360
+*Bomberman ULTRA* is the PS3 version of the Xbox 360 game *Bomberman LIVE*. With your own 360
 copy, the port can look and sound like the 360 version: its logo and title screen, the spoken
 "Bomberman Live!", A/B/X/Y button icons, the 360 controller picture and the 360 wording. The
 game content (14 arenas, all modes and costumes, up to 7 players on one PC) stays that of the
 PS3 version.
 
 The same steps also give you Custom Arenas: the Save Custom Settings screen (Power-Up
-Settings, then Save Settings) is made from your 360 copy too. It works with either look, and
-without it the Save Settings button stays hidden as on the PS3.
+Settings, then Save Settings) is made from your 360 copy too. It works with either look.
+Without the 360 files, the Save Settings button stays hidden, as on the PS3.
 
 ### Step A: Put the Xbox 360 game files in `xbox360\`
 
 1. From your 360 copy, take `default.xex` and the `newmedia` folder. Extract them if they are
    in an archive. `default.xex` can stay as it is: `make_live.py` decrypts it by itself.
-   Have the game's Xbox Live Arcade package instead (the `LIVE` file in
-   `Content\0000000000000000\5841083F\000D0000`)? Skip this step and give `make_live.py` that
-   file in Step C: it reads the package itself.
+   If you have the game's Xbox Live Arcade package instead (the `LIVE` file in
+   `Content\0000000000000000\5841083F\000D0000`), skip this step and give that file to
+   `make_live.py` in Step C: it reads the package itself.
 2. Place them in this project folder, so you get:
 
    ```
@@ -341,7 +376,8 @@ without it the Save Settings button stays hidden as on the PS3.
        music.xwb
    ```
 
-   (Other files in the folder are ignored. A `default_dec.xex` made with xextool before works too.)
+   (Other files in the folder are ignored. A `default_dec.xex` you made earlier with xextool also
+   works.)
 
 ### Step B: Get vgmstream (for the voice)
 
@@ -356,8 +392,8 @@ python -I tools/media/make_live.py
 ```
 
 This converts the 360 files and writes 23 files to `live\` (pictures, text in 7 languages,
-the Save Custom Settings screen and the voice). It does not change your game files. If `live\` is ever lost, run the command
-again: it makes exactly the same files from the originals.
+the Save Custom Settings screen and the voice). It does not change your game files. If `live\`
+is ever lost, run the command again: it makes exactly the same files from the originals.
 
 Options, if your files are elsewhere: `python -I tools/media/make_live.py <360 folder or LIVE package>
 --ps3 <PS3 game folder> --out <folder> --vgmstream <vgmstream-cli.exe>`, or `--no-voice` to
@@ -371,9 +407,9 @@ In `user\settings\settings.ini`, set:
 presentation = live
 ```
 
-Start the game. Set it back to `ultra` for the PS3 look; Custom Arenas stay available with
-either setting. The first start after switching
-takes a few seconds longer while the game rebuilds its files in `user\cache\`.
+Then start the game. The first start after switching takes a few seconds longer while the game
+rebuilds its files in `user\cache\`. Set it back to `ultra` for the PS3 look; Custom Arenas stay
+available with either setting.
 
 ---
 
@@ -395,15 +431,15 @@ bomberman\
 Copy real folders, not the links from the build folder. After a new build, copying
 `bomberman.exe` again is enough. `.\deploy.cmd Release <folder>` does this for you: it copies the
 exe, `game\` and `live\`, and leaves any `user\` there alone (the default folder is
-`..\bomberman`). Other locations can be given with `--game <folder>`,
-`--user <folder>` and `--live <folder>`.
+`..\bomberman`). To keep the folders somewhere else, start `bomberman.exe` with
+`--game <folder>`, `--user <folder>` and `--live <folder>`.
 
 ---
 
 ## Troubleshooting
 
 - **"Game files not found"**: `game\USRDIR\EBOOT.elf` is missing next to the exe (or
-  `NPUB30051\USRDIR\EBOOT.elf` in this project). See [Step 2](#step-2-put-the-ps3-game-files-in-npub30051).
+  `NPUB30051\USRDIR\EBOOT.elf` in this project). See [Step 2](#step-2-add-the-ps3-game-files).
 - **`recompile.py` says "unknown system functions"**: your `EBOOT.elf` is not version 01.04 of the game.
 - **Build stops with "Run the recompiler first"**: do [Step 3](#step-3-recompile-the-game-code).
 - **`cmake` is "not recognized" after installing it**: open a new PowerShell window. If it is still
@@ -422,7 +458,7 @@ exe, `game\` and `live\`, and leaves any `user\` there alone (the default folder
   Smart App Control has no way to allow a single program. To play, turn it off: Windows Security,
   App & browser control, Smart App Control settings, Off. On recent Windows 11 updates you can turn
   it back on later, but it will block new builds again.
-- **Slow or stuttering on an older graphics card**: make sure `render_scale` is `1` in
+- **Slow or stuttering on an older graphics card**: set `render_scale` to `1` (not `auto`) in
   `user\settings\settings.ini`.
 - **Settings got messed up**: delete `user\settings\settings.ini`; it is recreated with the
   defaults on the next start.

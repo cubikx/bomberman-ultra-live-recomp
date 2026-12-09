@@ -3,6 +3,14 @@
 Changes that matter to people building or playing the port, newest first, grouped by the date they
 were committed.
 
+## 2026-12-08
+
+### Changed
+- README: proofread throughout. Each setting is now described once, under Features. The manual
+  install is rewritten as step-by-step instructions, with the `BombermanUltraLive.bat` shortcut
+  inside it. The README now says multiplayer is local only (no online or LAN play), and lists
+  Linux / Steam Deck, Windows on Arm (ARM64) and online play as coming soon.
+
 ## 2026-12-07
 
 ### Performance at a glance
