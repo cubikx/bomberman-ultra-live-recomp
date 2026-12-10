@@ -3,6 +3,13 @@
 Changes that matter to people building or playing the port, newest first, grouped by the date they
 were committed.
 
+## 2026-12-10
+
+### Changed
+- README: installing on Windows on ARM64 through RecompLauncher is listed as coming soon. For now
+  the launcher installs the x64 version on ARM64 PCs, and its build fails there. On an ARM64 PC,
+  use the manual install (`build.cmd Release arm64`).
+
 ## 2026-12-09
 
 ### Added

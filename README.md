@@ -77,6 +77,8 @@ the keyboard). There is no online or LAN play.
 
 **Coming soon**
 - Linux and Steam Deck support. For now the port runs on Windows only.
+- Windows on Arm (ARM64) through RecompLauncher. The ARM64 build works, but for now install it
+  with the [manual install](#manual-install).
 - Online play. The game's PSN features are switched off, so for now there is no play over the
   internet or a local network.
 
@@ -84,7 +86,9 @@ the keyboard). There is no online or LAN play.
 
 ## The easy way: RecompLauncher
 
-[RecompLauncher](https://recomplauncher.com) installs, builds and updates the port for you:
+[RecompLauncher](https://recomplauncher.com) installs, builds and updates the port for you
+(on x64 PCs; ARM64 support through RecompLauncher is coming soon, so on an ARM64 PC use the
+[manual install](#manual-install) for now):
 
 1. In RecompLauncher, install **Bomberman ULTRA LIVE!**.
 2. On the setup screen, pick the game's PSN package (`.pkg`), or your `NPUB30051` folder as
@@ -111,7 +115,8 @@ Not using RecompLauncher? Follow the [manual install](#manual-install) below.
 
 **To play**
 - Windows 10 or 11, on a 64-bit x86 (x64) PC or a Windows on Arm (ARM64) PC such as a Snapdragon X
-  laptop. On ARM64 the game is built as a native ARM64 program.
+  laptop. On ARM64 the game is built as a native ARM64 program. RecompLauncher support for ARM64
+  is coming soon: until then, use the [manual install](#manual-install) on an ARM64 PC.
 - A graphics card with Vulkan support (any NVIDIA / AMD / Intel GPU from the last ~10 years)
 - A controller (Xbox, PlayStation or other SDL-supported pad) or the keyboard
 
