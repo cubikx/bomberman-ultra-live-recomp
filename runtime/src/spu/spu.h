@@ -73,6 +73,17 @@ struct SPU {
 	void set_ls32(u32 a, u32 v) { v = std::byteswap(v); std::memcpy(&ls[a & LS_MASK & ~3u], &v, 4); }
 	// Quadword loads and stores. Inline (and one byte shuffle each): they are the most
 	// frequent operations in recompiled SPU code.
+#if defined(_M_ARM64) || defined(__aarch64__)
+	// ARM64: rev32 swaps the bytes of each word in one instruction
+	Reg read_qw(u32 a) const {
+		Reg r;
+		vst1q_u8(reinterpret_cast<u8*>(r.w), vrev32q_u8(vld1q_u8(&ls[a & LS_MASK & ~15u])));
+		return r;
+	}
+	void write_qw(u32 a, const Reg& v) {
+		vst1q_u8(&ls[a & LS_MASK & ~15u], vrev32q_u8(vld1q_u8(reinterpret_cast<const u8*>(v.w))));
+	}
+#else
 	Reg read_qw(u32 a) const {
 		Reg r;
 		__m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&ls[a & LS_MASK & ~15u]));
@@ -83,6 +94,7 @@ struct SPU {
 		__m128i x = _mm_shuffle_epi8(_mm_load_si128(reinterpret_cast<const __m128i*>(v.w)), word_swap());
 		_mm_storeu_si128(reinterpret_cast<__m128i*>(&ls[a & LS_MASK & ~15u]), x);
 	}
+#endif
 	// big-endian words in memory <-> host-order words in a Reg
 	static __m128i word_swap() { return _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12); }
 };

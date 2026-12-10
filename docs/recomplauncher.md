@@ -23,7 +23,9 @@ building.
 
 `setup.ps1` installs a `.pkg` first (see below), checks the copy (title ID and version 01.04 from `PARAM.SFO`), copies it into
 `{data}\game`, decrypts `EBOOT.BIN` into `{data}\game\USRDIR\EBOOT.elf` (see below), checks for the build tools (and with `--install-tools` installs what's missing
-with winget), recompiles, builds with CMake and Ninja (`-DGENERATED_DIR={data}/generated`), copies
+with winget), recompiles, builds with CMake and Ninja (`-DGENERATED_DIR={data}/generated`) for the PC's
+Windows (a native ARM64 exe on an ARM64 PC, with Visual Studio's ARM64 tools; `--arch=x64|arm64`
+overrides it), copies
 `bomberman.exe` into `{data}\bin` and deletes `{data}\build`, and
 makes the Bomberman LIVE files if given the 360 folder or package (`make_live.py` decrypts `default.xex`
 in memory with `tools/media/xex.py`: the public Xbox 360 retail key and Windows' AES, no xextool). Each part has a stamp of what it was made
@@ -102,9 +104,12 @@ log has it), 2 a bad launch option, 120 not built yet.
    powershell -ExecutionPolicy Bypass -File tools\release\make_release.ps1 v0.2.0
    ```
 
-   This writes `dist\bomberman-ultra-live-recomp-v0.2.0-Windows-x64.zip` with `git archive`: only
-   committed files, so no game data, with `recomplauncher.json` at the top.
-3. Push the tag and attach the zip to a GitHub release for it (`gh release create v0.2.0 dist\*.zip`).
+   This writes `dist\bomberman-ultra-live-recomp-v0.2.0-Windows-x64.zip` and `-Windows-arm64.zip`
+   with `git archive`: only committed files, so no game data, with `recomplauncher.json` at the
+   top. The two zips hold the same files. Setup builds for the PC it runs on, and RecompLauncher
+   picks the zip whose name matches the PC. `-Arch x64` or `-Arch arm64` writes only one;
+   `-Ref <tag>` packs another tag or commit under the version's name.
+3. Push the tag and attach both zips to a GitHub release for it (`gh release create v0.2.0 dist\*.zip`).
    Mark test builds as pre-releases.
 4. Submit the repo at https://recomplauncher.com/submit?platform=pc the first time, and once it's
    listed, change the README badge's link to its page (`https://recomplauncher.com/game/<id>`).

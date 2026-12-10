@@ -18,6 +18,9 @@
 #                       Xbox Live Arcade package, the LIVE file), made into live\ by
 #                       tools\media\make_live.py, which decrypts default.xex itself
 #   --live-voice        with --xbox360: download vgmstream from its GitHub releases for the voice
+#   --arch=x64|arm64    what to build for (default: this PC's Windows, so ARM64 PCs get a native
+#                       ARM64 bomberman.exe; that needs Visual Studio's MSVC ARM64 build tools,
+#                       which --install-tools adds)
 #
 # Prints "progress <0-1> <text>" lines. Each part runs only when what it's made from changed, so a
 # run after an update rebuilds only what the update touched; with nothing to do it prints
@@ -64,7 +67,7 @@ function Invoke-Native([string]$exe, [string[]]$arguments, [scriptblock]$onLine 
 
 # --- options -------------------------------------------------------------------------------------
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$Game = $null; $Xbox = $null; $Rpcs3 = $null; $InstallTools = $false; $Voice = $false; $GetRpcs3 = $false
+$Game = $null; $Xbox = $null; $Rpcs3 = $null; $InstallTools = $false; $Voice = $false; $GetRpcs3 = $false; $Arch = $null
 $Data = $env:RECOMPLAUNCHER_DATA
 for ($i = 0; $i -lt $args.Count; $i++) {
 	$a = [string]$args[$i]
@@ -78,9 +81,14 @@ for ($i = 0; $i -lt $args.Count; $i++) {
 	elseif ($a -eq '--get-rpcs3') { $GetRpcs3 = $true }
 	elseif ($a -eq '--install-tools') { $InstallTools = $true }
 	elseif ($a -eq '--live-voice') { $Voice = $true }
+	elseif ($a -match '^--arch=(x64|arm64)$') { $Arch = $Matches[1].ToLowerInvariant() }
 	else { Stop-Setup "Unknown option: $a" }
 }
 if (-not $Data) { $Data = Join-Path $Repo 'recompdata' }
+# This PC's Windows, from the machine's own setting: an x64 PowerShell running under emulation on
+# an ARM64 PC sees AMD64 in its process environment, but the machine value says ARM64.
+$HostArch = if ([Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine') -eq 'ARM64') { 'arm64' } else { 'x64' }
+if (-not $Arch) { $Arch = $HostArch }
 $Data = [IO.Path]::GetFullPath($Data)
 $GameDir = Join-Path $Data 'game'
 $Gen = Join-Path $Data 'generated'
@@ -350,6 +358,7 @@ if (-not (Test-Path $Elf)) { Stop-WrongInput 'game' 'Pick your NPUB30051 folder 
 $elfHash = Get-FileSha $Elf
 $recompStamp = Get-StringHash ((Get-TreeHash @('recomp')) + $elfHash)
 $buildStamp = Get-StringHash ($recompStamp + (Get-TreeHash @('runtime', 'CMakeLists.txt')))
+if ($Arch -ne 'x64') { $buildStamp = Get-StringHash ($buildStamp + "|$Arch") }   # x64 stamps stay as they were
 $liveStamp = $null
 if ($Xbox) {
 	$Xbox = [IO.Path]::GetFullPath($Xbox)
@@ -376,11 +385,30 @@ function Update-ToolPath {
 		"$env:ProgramFiles\LLVM\bin", "$env:ProgramFiles\CMake\bin", "$env:LOCALAPPDATA\Microsoft\WinGet\Links"
 	) -join ';'
 }
+# The Visual Studio component that builds for $Arch, and the vcvars script that sets it up: for
+# ARM64, the native ARM64 tools on an ARM64 PC, otherwise the x64-hosted cross tools.
+$VsComponent = if ($Arch -eq 'arm64') { 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } else { 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' }
+$Vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+function Find-Vcvars([string]$dir) {
+	$names = if ($Arch -eq 'x64') { @('vcvars64.bat') } elseif ($HostArch -eq 'arm64') { @('vcvarsarm64.bat', 'vcvarsamd64_arm64.bat') } else { @('vcvarsamd64_arm64.bat') }
+	foreach ($n in $names) {
+		$f = Join-Path $dir "VC\Auxiliary\Build\$n"
+		if (Test-Path $f) { return $f }
+	}
+	return $null
+}
 function Find-VsDir {
-	$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-	if (-not (Test-Path $vswhere)) { return $null }
-	$dir = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-	if ($dir -and (Test-Path (Join-Path $dir 'VC\Auxiliary\Build\vcvars64.bat'))) { return "$dir".Trim() }
+	if (-not (Test-Path $Vswhere)) { return $null }
+	$dir = & $Vswhere -latest -products * -requires $VsComponent -property installationPath
+	if ($dir -and (Find-Vcvars "$dir".Trim())) { return "$dir".Trim() }
+	return $null
+}
+# Visual Studio installed with C++ but without the tools for $Arch: its folder, so its installer
+# can add them.
+function Find-VsWithout {
+	if (-not (Test-Path $Vswhere)) { return $null }
+	$dir = & $Vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+	if ($dir) { return "$dir".Trim() }
 	return $null
 }
 function Find-Python {
@@ -394,10 +422,11 @@ function Find-Python {
 	}
 	return $null
 }
-# Visual Studio's build environment (vcvars64), brought into this process.
+# Visual Studio's build environment (vcvars64, or the ARM64 one), brought into this process.
 function Import-VsEnv([string]$vs) {
+	$vcvars = Find-Vcvars $vs
 	$saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-	$vars = & cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul 2>&1 && set" 2>&1
+	$vars = & cmd /c "call `"$vcvars`" >nul 2>&1 && set" 2>&1
 	$ErrorActionPreference = $saved
 	foreach ($v in $vars) { if ("$v" -match '^([^=]+)=(.*)$') { Set-Item -Path "env:$($Matches[1])" -Value $Matches[2] } }
 }
@@ -405,7 +434,10 @@ function Import-VsEnv([string]$vs) {
 function Get-MissingTools {
 	$missing = @()
 	$script:VsDir = Find-VsDir
-	if (-not $script:VsDir) { $missing += , @('Visual Studio 2022 Build Tools (Desktop development with C++)', 'Microsoft.VisualStudio.2022.BuildTools') }
+	if (-not $script:VsDir) {
+		if ($Arch -eq 'arm64') { $missing += , @('Visual Studio 2022 Build Tools (Desktop development with C++, MSVC ARM64 build tools)', 'Microsoft.VisualStudio.2022.BuildTools') }
+		else { $missing += , @('Visual Studio 2022 Build Tools (Desktop development with C++)', 'Microsoft.VisualStudio.2022.BuildTools') }
+	}
 	else { Import-VsEnv $script:VsDir }
 	if (-not (Get-Command clang-cl -ErrorAction SilentlyContinue)) { $missing += , @('LLVM (clang-cl)', 'LLVM.LLVM') }
 	if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) { $missing += , @('CMake', 'Kitware.CMake') }
@@ -429,7 +461,20 @@ if ($missing.Count -gt 0 -and $InstallTools) {
 		Out-Progress (0.05 + 0.05 * $n / $missing.Count) "Installing $($t[0]) (Windows may ask for permission)"
 		$wg = @('install', '--id', $t[1], '-e', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
 		if ($t[1] -eq 'Microsoft.VisualStudio.2022.BuildTools') {
-			$wg += @('--override', '--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended')
+			$vsAdd = '--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
+			if ($Arch -eq 'arm64') {
+				$vsAdd += " --add $VsComponent"
+				$have = Find-VsWithout
+				if ($have) {
+					# Visual Studio is there without the ARM64 tools: winget would only say it's
+					# installed already, so its own installer adds them
+					$installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\setup.exe'
+					[void](Invoke-Native $installer @('modify', '--installPath', $have, '--add', $VsComponent, '--passive', '--wait', '--norestart'))
+					$n++
+					continue
+				}
+			}
+			$wg += @('--override', "--passive --wait $vsAdd")
 		} else { $wg += '--silent' }
 		[void](Invoke-Native 'winget' $wg { param($l) if ($l -match '\S' -and $l -notmatch '^[\s\-\\|/]+$|[\u2580-\u259F]') { $l } else { $null } })
 		$n++
@@ -440,8 +485,9 @@ if ($missing.Count -gt 0 -and $InstallTools) {
 if ($missing.Count -gt 0) {
 	$names = ($missing | ForEach-Object { $_[0] }) -join ', '
 	if ($InstallTools) {
-		Stop-Setup @("Still missing after installing: $names.",
-			'If Visual Studio is installed without C++, open Visual Studio Installer and add "Desktop development with C++".',
+		$vsHint = if ($Arch -eq 'arm64') { 'If Visual Studio is installed without them, open Visual Studio Installer and add "Desktop development with C++" and "MSVC ARM64 build tools".' }
+			else { 'If Visual Studio is installed without C++, open Visual Studio Installer and add "Desktop development with C++".' }
+		Stop-Setup @("Still missing after installing: $names.", $vsHint,
 			'Restart your PC if a tool was just installed, then set up again.')
 	}
 	Stop-Setup @("Missing: $names.",
@@ -484,6 +530,7 @@ if ($needBuild) {
 	$clang = (Get-Command clang-cl).Source -replace '\\', '/'
 	$cfg = @('-S', $Repo, '-B', $Build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
 		"-DCMAKE_C_COMPILER=$clang", "-DCMAKE_CXX_COMPILER=$clang", "-DGENERATED_DIR=$($Gen -replace '\\', '/')")
+	if ($Arch -eq 'arm64') { $cfg += @('-DCMAKE_C_COMPILER_TARGET=aarch64-pc-windows-msvc', '-DCMAKE_CXX_COMPILER_TARGET=aarch64-pc-windows-msvc') }
 	$rc = Invoke-Native 'cmake' $cfg
 	if ($rc -ne 0) { Stop-Setup @("Setting up the build stopped with code $rc.", 'If it says a download failed, check your internet connection and set up again.') }
 	$script:lastPct = -1

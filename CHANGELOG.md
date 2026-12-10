@@ -3,6 +3,26 @@
 Changes that matter to people building or playing the port, newest first, grouped by the date they
 were committed.
 
+## 2026-12-09
+
+### Added
+- Windows on ARM64 PCs (for example Snapdragon X laptops) are supported. RecompLauncher installs
+  the new `…-Windows-arm64.zip` on them, and setting up builds a native ARM64 `bomberman.exe`.
+  **Install the build tools** adds Visual Studio's MSVC ARM64 build tools; if you install the
+  tools yourself, add that component (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`). Setup
+  (`BombermanUltraLive.bat --prepare`, or the launcher) builds for the PC's own Windows, even from
+  an x64 program under emulation; `--arch=x64|arm64` overrides it. Nothing changes on x64 PCs.
+- `tools/release/make_release.ps1` writes a `-Windows-x64.zip` and a `-Windows-arm64.zip` with
+  the same files (`-Arch` writes only one, `-Ref` packs another tag or commit).
+
+### Changed
+- Windows on ARM64 (`build.cmd Release arm64`): the 2026-12-07 speed-ups build for ARM64 too,
+  including parallel SPU jobs and the `usleep` and present fixes. The SPU operations that x64 sped
+  up with SSE now use native NEON instructions instead of going through sse2neon: SHUFB and
+  the byte shifts and rotates (one `tbl` each), quadword loads and stores (`rev32`), CNTB
+  (`cnt`) and CFLTS. CFLTU is vectorized on ARM64 too. Results match x64's bit for bit. Tested
+  on ARM64 hardware.
+
 ## 2026-12-08
 
 ### Changed

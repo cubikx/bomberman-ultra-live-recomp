@@ -77,7 +77,6 @@ the keyboard). There is no online or LAN play.
 
 **Coming soon**
 - Linux and Steam Deck support. For now the port runs on Windows only.
-- Windows on Arm (ARM64) support. For now the port needs a 64-bit x86 (x64) PC.
 - Online play. The game's PSN features are switched off, so for now there is no play over the
   internet or a local network.
 
@@ -111,13 +110,15 @@ Not using RecompLauncher? Follow the [manual install](#manual-install) below.
 ## What you need
 
 **To play**
-- Windows 10 or 11, 64-bit x86 (x64); ARM64 is not supported yet
+- Windows 10 or 11, on a 64-bit x86 (x64) PC or a Windows on Arm (ARM64) PC such as a Snapdragon X
+  laptop. On ARM64 the game is built as a native ARM64 program.
 - A graphics card with Vulkan support (any NVIDIA / AMD / Intel GPU from the last ~10 years)
 - A controller (Xbox, PlayStation or other SDL-supported pad) or the keyboard
 
 **To build** (all free; install these once)
 - [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/) with the
-  **Desktop development with C++** workload
+  **Desktop development with C++** workload (on an ARM64 PC, also the **MSVC ARM64 build tools**
+  component, `Microsoft.VisualStudio.Component.VC.Tools.ARM64`)
 - [LLVM](https://github.com/llvm/llvm-project/releases) (provides `clang-cl`; the code needs clang)
 - [CMake](https://cmake.org/download/) 3.24 or newer (on `PATH`)
 - [Ninja](https://github.com/ninja-build/ninja/releases) (on `PATH`)
@@ -263,6 +264,9 @@ keep them on your PC and don't share them.
 ```powershell
 cmd /c ".\build.cmd Release"
 ```
+
+On an ARM64 PC, build with `cmd /c ".\build.cmd Release arm64"` instead. The game is then in
+`build\clang-Release-arm64\`, where the build also creates the links below.
 
 This takes about 4 minutes on a 16-thread CPU, longer on slower ones. When it finishes, the game
 is `build\clang-Release\bomberman.exe`. The build also creates these links in that folder:

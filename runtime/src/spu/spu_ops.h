@@ -5,8 +5,11 @@
 
 #if defined(_M_ARM64) || defined(__aarch64__)
 #include "host_sse.h"   // SSE intrinsics as NEON (sse2neon) on ARM64
+#include <arm_neon.h>
+#define SPU_NEON 1      // the hottest byte shuffles and conversions also have native NEON versions
 #else
 #include <smmintrin.h>
+#define SPU_NEON 0
 #endif
 
 #include <array>
@@ -86,6 +89,50 @@ SPU_ALWAYS_INLINE Reg vreg(__m128i v) {
 // host byte position of each SPU byte (and the reverse: the mapping is its own inverse)
 SPU_ALWAYS_INLINE __m128i spu_byte_order() { return _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12); }
 
+#if SPU_NEON
+// ARM64: the byte shuffles below in native NEON rather than through sse2neon, which needs
+// extra masking and blends to copy pshufb/pblendvb exactly. tbl writes zero for any index
+// >= 16 (or >= 32 for a two-register table), which is what the SPU wants anyway.
+SPU_ALWAYS_INLINE uint8x16_t nload(const Reg& a) { return vld1q_u8(reinterpret_cast<const u8*>(a.w)); }
+SPU_ALWAYS_INLINE Reg nreg(uint8x16_t v) {
+	Reg r;
+	vst1q_u8(reinterpret_cast<u8*>(r.w), v);
+	return r;
+}
+SPU_ALWAYS_INLINE uint8x16_t n_spu_byte_order() {
+	static constexpr u8 order[16] = {3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12};
+	return vld1q_u8(order);
+}
+// whole-quadword byte shifts (byte 0 is the most significant), as one tbl: result SPU byte
+// i is SPU byte i + n (shl), i - n (shr) or (i + n) & 15 (rotate) of a, at host byte k ^ 3.
+// An SPU index past 15 (shl: up to 46; shr: negative, so 0xE1 and up) stays >= 16 after
+// the ^ 3 and reads as zero.
+SPU_ALWAYS_INLINE Reg qw_shl_bytes(const Reg& a, u32 n) {   // n < 32
+	uint8x16_t idx = veorq_u8(vaddq_u8(n_spu_byte_order(), vdupq_n_u8(u8(n))), vdupq_n_u8(3));
+	return nreg(vqtbl1q_u8(nload(a), idx));
+}
+SPU_ALWAYS_INLINE Reg qw_shr_bytes(const Reg& a, u32 n) {   // n < 32
+	uint8x16_t idx = veorq_u8(vsubq_u8(n_spu_byte_order(), vdupq_n_u8(u8(n))), vdupq_n_u8(3));
+	return nreg(vqtbl1q_u8(nload(a), idx));
+}
+SPU_ALWAYS_INLINE Reg qw_rot_bytes(const Reg& a, u32 n) {
+	uint8x16_t src = vandq_u8(vaddq_u8(n_spu_byte_order(), vdupq_n_u8(u8(n & 15))), vdupq_n_u8(15));
+	return nreg(vqtbl1q_u8(nload(a), veorq_u8(src, vdupq_n_u8(3))));
+}
+// SHUFB as one two-register tbl: SPU byte k of a:b (k < 32) is byte k ^ 3 of the table
+// {a, b} as it lies in host memory. Control bytes with the top bit set pick a constant by
+// their top three bits: 10x -> 0x00, 110 -> 0xFF, 111 -> 0x80.
+SPU_ALWAYS_INLINE Reg shufb(const Reg& a, const Reg& b, const Reg& c) {
+	static constexpr u8 special_lut[16] = {0, 0, 0, 0, 0x00, 0x00, 0xFF, 0x80, 0, 0, 0, 0, 0, 0, 0, 0};
+	uint8x16_t vc = nload(c);
+	uint8x16x2_t ab = {{nload(a), nload(b)}};
+	uint8x16_t v = vqtbl2q_u8(ab, veorq_u8(vandq_u8(vc, vdupq_n_u8(0x1F)), vdupq_n_u8(3)));
+	uint8x16_t special = vqtbl1q_u8(vld1q_u8(special_lut), vshrq_n_u8(vc, 5));
+	return nreg(vbslq_u8(vcltzq_s8(vreinterpretq_s8_u8(vc)), special, v));
+}
+// population count of every byte
+SPU_ALWAYS_INLINE Reg cntb(const Reg& a) { return nreg(vcntq_u8(nload(a))); }
+#else
 // whole-quadword byte shifts (byte 0 is the most significant), as one byte shuffle:
 // result SPU byte i is SPU byte i + n (shl), i - n (shr) or (i + n) & 15 (rotate) of a.
 // Index bytes with the top bit set make pshufb write zero.
@@ -127,6 +174,7 @@ SPU_ALWAYS_INLINE Reg cntb(const Reg& a) {
 	__m128i hi = _mm_shuffle_epi8(nibble, _mm_and_si128(_mm_srli_epi16(v, 4), low));
 	return vreg(_mm_add_epi8(lo, hi));
 }
+#endif
 SPU_ALWAYS_INLINE Reg qw_shl_bits(const Reg& a, u32 n) {   // n < 8
 	if (!n) return a;
 	Reg r;
@@ -695,17 +743,32 @@ SPU_ALWAYS_INLINE u32 exec(SPU& s, Reg* r, u32 w, u32 pc, u32& next, u32* code) 
 		if (sc >= -126 && sc <= 127) {
 			// in single precision: scaling by 2^sc is exact unless the product leaves the normal
 			// range, and then it is below 1 (truncates to 0 either way) or saturates either way
+#if SPU_NEON
+			// fcvtzs saturates and turns NaN into 0 by itself, like the SPU
+			float32x4_t v = vmulq_f32(vreinterpretq_f32_u8(nload(A)), vreinterpretq_f32_s32(vdupq_n_s32((sc + 127) << 23)));
+			t = nreg(vreinterpretq_u8_s32(vcvtq_s32_f32(v)));
+#else
 			__m128 v = _mm_mul_ps(_mm_castsi128_ps(vload(A)), _mm_castsi128_ps(_mm_set1_epi32((sc + 127) << 23)));
 			__m128i r = _mm_cvttps_epi32(v);   // out of range and NaN -> 0x80000000 (INT32_MIN)
 			r = _mm_blendv_epi8(r, _mm_set1_epi32(INT32_MAX), _mm_castps_si128(_mm_cmpge_ps(v, _mm_set1_ps(2147483648.0f))));
 			t = vreg(_mm_and_si128(r, _mm_castps_si128(_mm_cmpord_ps(v, v))));   // NaN -> 0
+#endif
 		} else {
 			for (int i = 0; i < 4; i++) res.w[i] = u32(sat_s32(double(A.f(i)) * pow2(sc)));
 			t = res;
 		}
 	}
 	else if constexpr (OP == CFLTU) {
-		{ int sc = 173 - int((w >> 14) & 0xFF); for (int i = 0; i < 4; i++) res.w[i] = sat_u32(double(A.f(i)) * pow2(sc)); t = res; }
+		int sc = 173 - int((w >> 14) & 0xFF);
+#if SPU_NEON
+		if (sc >= -126 && sc <= 127) {
+			// as CFLTS: the single-precision product truncates the same; fcvtzu saturates
+			// (negative and NaN -> 0)
+			float32x4_t v = vmulq_f32(vreinterpretq_f32_u8(nload(A)), vreinterpretq_f32_s32(vdupq_n_s32((sc + 127) << 23)));
+			t = nreg(vreinterpretq_u8_u32(vcvtq_u32_f32(v)));
+		} else
+#endif
+		{ for (int i = 0; i < 4; i++) res.w[i] = sat_u32(double(A.f(i)) * pow2(sc)); t = res; }
 	}
 	else if constexpr (OP == CSFLT) {
 		{ int sc = 155 - int((w >> 14) & 0xFF); for (int i = 0; i < 4; i++) res.set_f(i, f_from_int(s32(A.w[i]), sc)); t = res; }
